@@ -4,13 +4,13 @@ use std::path::{Path, PathBuf};
 
 use bevy::{asset::LoadState, prelude::*};
 
-#[derive(Component)]
+#[derive(Component, Debug)]
 pub struct Health(f64);
 
-#[derive(Component)]
+#[derive(Component, Debug)]
 pub struct Name(String);
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum PlayerStatus {
     Idle,
     Walking,
@@ -25,7 +25,7 @@ pub enum Direction {
     Up,
 }
 
-#[derive(Component)]
+#[derive(Component, Debug)]
 pub struct Player {
     pub health: Health,
     pub name: Name,
@@ -33,14 +33,10 @@ pub struct Player {
     pub direction: Direction,
 }
 
-const IDLE_FRAMES: usize = 18;
-const RUNNING_FRAMES: usize = 12;
-const WALKING_FRAMES: usize = 24;
-
-/// Idle animations
+/// Player animations
+/// TODO: sync the animations 😅
 fn player_animations(
     time: Res<Time>,
-    texture_atlases: Res<Assets<TextureAtlas>>,
     mut query: Query<(&mut Timer, &mut TextureAtlasSprite)>,
     player: Query<&Player>,
 ) {
@@ -49,34 +45,13 @@ fn player_animations(
         // Tick tock motherfucker
         for (mut timer, mut sprite) in query.iter_mut() {
             timer.tick(time.delta());
-            if timer.finished() {
+            if timer.finished() && player.status != PlayerStatus::Idle {
                 match player.direction {
                     Direction::Down => sprite.index = (sprite.index + 1) % 3,
                     Direction::Left => sprite.index = (sprite.index + 1) % 3 + 3,
                     Direction::Right => sprite.index = (sprite.index + 1) % 3 + 6,
                     Direction::Up => sprite.index = (sprite.index + 1) % 3 + 9,
                 }
-                // match player.status {
-                //     // Idle animations go from 0 to IDLE_FRAMES
-                //     PlayerStatus::Idle => {
-                //         info!("Player is idle");
-                //         info!("{:?}", sprite.index);
-                //         sprite.index = (sprite.index + 1) % IDLE_FRAMES;
-                //     },
-                //     // Running animations go from IDLE_FRAMES to IDLE_FRAMES + RUNNING_FRAMES
-                //     PlayerStatus::Running => {
-                //         info!("Player is running");
-                //         info!("{:?}", sprite.index);
-                //         sprite.index = ((sprite.index + 1) % RUNNING_FRAMES) + IDLE_FRAMES;
-                //     }
-                //     // Walking animations go from IDLE_FRAMES + RUNNING_FRAMES to WALKING_FRAMES + IDLE_FRAMES + RUNNING_FRAMES
-                //     PlayerStatus::Walking => {
-                //         info!("Player is walking");
-                //         info!("{:?}", sprite.index);
-                //         sprite.index =
-                //             ((sprite.index + 1) % WALKING_FRAMES) + IDLE_FRAMES + RUNNING_FRAMES;
-                //     }
-                // }
             }
         }
     }
@@ -108,25 +83,21 @@ fn setup(
         .spawn_bundle(SpriteSheetBundle {
             texture_atlas: texture_atlas_handle,
             transform: Transform {
-                scale: Vec3::splat(1),
+                scale: Vec3::splat(1.0),
                 ..Default::default()
             },
             ..Default::default()
         })
         .insert(player)
-        .insert(Timer::from_seconds(0.5, true));
+        .insert(Timer::from_seconds(0.1, true));
 }
 
-/// A system to query for every "player" that has a name.
-/// "iterate over every Name component for entities that also have a Player component"
+/// A system to query for every "player".
 fn log_player(player: Query<&Player>) {
     // Get player
-    let player = player.single();
-
-    println!(
-        "Player: {}, {}, {:?}",
-        player.health.0, player.name.0, player.status
-    );
+    if let Ok(player) = player.get_single() {
+        println!("Player: {:?}", player.status);
+    }
 }
 
 pub struct PlayerPlugin;
