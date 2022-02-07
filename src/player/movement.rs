@@ -1,28 +1,28 @@
-use super::{Player, PlayerStatus, Direction};
+use super::{Direction, Player, PlayerStatus};
 use bevy::{asset::LoadState, prelude::*};
 
 const BASE_MOVEMENT_SPEED: f32 = 8.0;
 const RUN_MULTIPLIER: f32 = 2.0;
 
+// mut query: Query<(&mut Transform, &mut OrthographicProjection), With<Camera>>,
+
 /// Basic WASD + Sprint player movement
 pub fn move_player(
     keyboard_input: Res<Input<KeyCode>>,
-    texture_atlases: Res<Assets<TextureAtlas>>,
-    mut player_positions: Query<&mut Transform, With<Player>>,
+    mut query_set: QuerySet<(
+        QueryState<&mut Transform, With<Player>>,
+        QueryState<(&mut Transform, &mut OrthographicProjection), With<Camera>>,
+    )>,
     mut player: Query<&mut Player>,
 ) {
     // Get player
     if let Ok(mut player) = player.get_single_mut() {
         // Handle translations
-        for mut transform in player_positions.iter_mut() {
+        for mut transform in query_set.q0().iter_mut() {
             let mut speed_multiplier = 1.0;
 
             // Add walking
-            if keyboard_input.pressed(KeyCode::W)
-                || keyboard_input.pressed(KeyCode::A)
-                || keyboard_input.pressed(KeyCode::S)
-                || keyboard_input.pressed(KeyCode::D)
-            {
+            if keyboard_input.any_pressed([KeyCode::W, KeyCode::A, KeyCode::S, KeyCode::D]) {
                 player.status = PlayerStatus::Walking;
             }
             if keyboard_input.pressed(KeyCode::LShift) {
@@ -48,11 +48,7 @@ pub fn move_player(
         }
 
         // When movement input has been released, go back to idle state
-        if keyboard_input.just_released(KeyCode::W)
-            || keyboard_input.just_released(KeyCode::A)
-            || keyboard_input.just_released(KeyCode::S)
-            || keyboard_input.just_released(KeyCode::D)
-        {
+        if keyboard_input.any_just_released([KeyCode::W, KeyCode::A, KeyCode::S, KeyCode::D]) {
             player.status = PlayerStatus::Idle;
         }
     }

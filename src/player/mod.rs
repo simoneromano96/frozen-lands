@@ -45,12 +45,24 @@ fn player_animations(
         // Tick tock motherfucker
         for (mut timer, mut sprite) in query.iter_mut() {
             timer.tick(time.delta());
-            if timer.finished() && player.status != PlayerStatus::Idle {
-                match player.direction {
-                    Direction::Down => sprite.index = (sprite.index + 1) % 3,
-                    Direction::Left => sprite.index = (sprite.index + 1) % 3 + 3,
-                    Direction::Right => sprite.index = (sprite.index + 1) % 3 + 6,
-                    Direction::Up => sprite.index = (sprite.index + 1) % 3 + 9,
+            if timer.finished() {
+                match player.status {
+                    PlayerStatus::Idle => {
+                        match player.direction {
+                            Direction::Down => sprite.index = (1) % 3,
+                            Direction::Left => sprite.index = (1) % 3 + 3,
+                            Direction::Right => sprite.index = (1) % 3 + 6,
+                            Direction::Up => sprite.index = (1) % 3 + 9,
+                        }    
+                    },
+                    _ => {
+                        match player.direction {
+                            Direction::Down => sprite.index = (sprite.index + 1) % 3,
+                            Direction::Left => sprite.index = (sprite.index + 1) % 3 + 3,
+                            Direction::Right => sprite.index = (sprite.index + 1) % 3 + 6,
+                            Direction::Up => sprite.index = (sprite.index + 1) % 3 + 9,
+                        }
+                    }
                 }
             }
         }
@@ -84,6 +96,7 @@ fn setup(
             texture_atlas: texture_atlas_handle,
             transform: Transform {
                 scale: Vec3::splat(1.0),
+                translation: Vec3::new(0.0, 0.0, 2.0),
                 ..Default::default()
             },
             ..Default::default()

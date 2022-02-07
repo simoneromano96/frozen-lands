@@ -1,7 +1,7 @@
 mod player;
 mod world;
 
-use bevy::prelude::*;
+use bevy::{prelude::*, input::system::exit_on_esc_system};
 use player::PlayerPlugin;
 use world::WorldPlugin;
 
@@ -15,6 +15,6 @@ fn main() {
         .add_startup_system(setup_camera)
         .add_plugin(PlayerPlugin)
         .add_plugin(WorldPlugin)
-        .add_system(bevy::input::system::exit_on_esc_system)
+        .add_system(exit_on_esc_system)
         .run();
 }
