@@ -1,20 +1,25 @@
 mod player;
 mod world;
 
-use bevy::{prelude::*, input::system::exit_on_esc_system};
+use bevy::{app::AppExit, prelude::*};
 use player::PlayerPlugin;
 use world::WorldPlugin;
 
 fn setup_camera(mut commands: Commands) {
-    commands.spawn_bundle(OrthographicCameraBundle::new_2d());
+    commands.spawn(Camera2d);
+}
+
+fn exit_on_escape(keyboard: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<AppExit>) {
+    if keyboard.just_pressed(KeyCode::Escape) {
+        exit.write(AppExit::Success);
+    }
 }
 
 fn main() {
     App::new()
-        .add_plugins(DefaultPlugins)
-        .add_startup_system(setup_camera)
-        .add_plugin(PlayerPlugin)
-        .add_plugin(WorldPlugin)
-        .add_system(exit_on_esc_system)
+        .add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()))
+        .add_plugins((PlayerPlugin, WorldPlugin))
+        .add_systems(Startup, setup_camera)
+        .add_systems(Update, exit_on_escape)
         .run();
 }

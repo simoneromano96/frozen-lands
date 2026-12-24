@@ -1,8 +1,6 @@
 mod movement;
 
-use std::path::{Path, PathBuf};
-
-use bevy::{asset::LoadState, prelude::*};
+use bevy::prelude::*;
 
 #[derive(Component, Debug)]
 pub struct Health(f64);
@@ -33,55 +31,42 @@ pub struct Player {
     pub direction: Direction,
 }
 
-/// Player animations
-/// TODO: sync the animations 😅
+#[derive(Component)]
+struct AnimationTimer(Timer);
+
 fn player_animations(
     time: Res<Time>,
-    mut query: Query<(&mut Timer, &mut TextureAtlasSprite)>,
-    player: Query<&Player>,
+    mut query: Query<(&Player, &mut AnimationTimer, &mut Sprite)>,
 ) {
-    // Get player
-    if let Ok(player) = player.get_single() {
-        // Tick tock motherfucker
-        for (mut timer, mut sprite) in query.iter_mut() {
-            timer.tick(time.delta());
-            if timer.finished() {
-                match player.status {
-                    PlayerStatus::Idle => {
-                        match player.direction {
-                            Direction::Down => sprite.index = (1) % 3,
-                            Direction::Left => sprite.index = (1) % 3 + 3,
-                            Direction::Right => sprite.index = (1) % 3 + 6,
-                            Direction::Up => sprite.index = (1) % 3 + 9,
-                        }    
-                    },
-                    _ => {
-                        match player.direction {
-                            Direction::Down => sprite.index = (sprite.index + 1) % 3,
-                            Direction::Left => sprite.index = (sprite.index + 1) % 3 + 3,
-                            Direction::Right => sprite.index = (sprite.index + 1) % 3 + 6,
-                            Direction::Up => sprite.index = (sprite.index + 1) % 3 + 9,
-                        }
-                    }
-                }
-            }
+    for (player, mut timer, mut sprite) in &mut query {
+        timer.0.tick(time.delta());
+        if timer.0.just_finished() {
+            let Some(atlas) = &mut sprite.texture_atlas else {
+                continue;
+            };
+            let row = match player.direction {
+                Direction::Down => 0,
+                Direction::Left => 3,
+                Direction::Right => 6,
+                Direction::Up => 9,
+            };
+            atlas.index = row
+                + if player.status == PlayerStatus::Idle {
+                    1
+                } else {
+                    (atlas.index + 1) % 3
+                };
         }
     }
 }
 
-/// A system to spawn a player with a default health and name.
-/// Takes asset_server which Loads assets from the filesystem on background threads
 fn setup(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    mut texture_atlases: ResMut<Assets<TextureAtlas>>,
+    mut texture_atlases: ResMut<Assets<TextureAtlasLayout>>,
 ) {
-    let mut player_spritesheet_path = PathBuf::new();
-    player_spritesheet_path.push("player");
-    player_spritesheet_path.push("spritesheet.png");
-
-    let texture_handle = asset_server.load(player_spritesheet_path);
-    let texture_atlas = TextureAtlas::from_grid(texture_handle, Vec2::splat(48.0), 3, 4);
+    let texture_handle = asset_server.load("player/spritesheet.png");
+    let texture_atlas = TextureAtlasLayout::from_grid(UVec2::splat(48), 3, 4, None, None);
     let texture_atlas_handle = texture_atlases.add(texture_atlas);
 
     let player = Player {
@@ -91,34 +76,135 @@ fn setup(
         direction: Direction::Down,
     };
 
-    commands
-        .spawn_bundle(SpriteSheetBundle {
-            texture_atlas: texture_atlas_handle,
-            transform: Transform {
-                scale: Vec3::splat(1.0),
-                translation: Vec3::new(0.0, 0.0, 2.0),
-                ..Default::default()
+    commands.spawn((
+        Sprite::from_atlas_image(
+            texture_handle,
+            TextureAtlas {
+                layout: texture_atlas_handle,
+                index: 0,
             },
-            ..Default::default()
-        })
-        .insert(player)
-        .insert(Timer::from_seconds(0.1, true));
-}
-
-/// A system to query for every "player".
-fn log_player(player: Query<&Player>) {
-    // Get player
-    if let Ok(player) = player.get_single() {
-        println!("Player: {:?}", player.status);
-    }
+        ),
+        Transform::from_xyz(0.0, 0.0, 2.0),
+        player,
+        AnimationTimer(Timer::from_seconds(0.1, TimerMode::Repeating)),
+    ));
 }
 
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_startup_system(setup)
-            .add_system(movement::move_player)
-            .add_system(player_animations);
+        app.add_systems(Startup, setup)
+            .add_systems(Update, (movement::move_player, player_animations).chain());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn player() -> Player {
+        Player {
+            health: Health(100.0),
+            name: Name("Default name".into()),
+            status: PlayerStatus::Idle,
+            direction: Direction::Down,
+        }
+    }
+
+    #[test]
+    fn movement_uses_wasd_and_shift() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, movement::move_player);
+        let entity = app.world_mut().spawn((player(), Transform::default())).id();
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        app.update();
+        assert_eq!(
+            app.world().get::<Transform>(entity).unwrap().translation.y,
+            8.0
+        );
+        assert_eq!(
+            app.world().get::<Player>(entity).unwrap().status,
+            PlayerStatus::Walking
+        );
+        assert!(matches!(
+            app.world().get::<Player>(entity).unwrap().direction,
+            Direction::Up
+        ));
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
+        app.update();
+        assert_eq!(
+            app.world().get::<Transform>(entity).unwrap().translation.y,
+            24.0
+        );
+        assert_eq!(
+            app.world().get::<Player>(entity).unwrap().status,
+            PlayerStatus::Running
+        );
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyW);
+        app.update();
+        assert_eq!(
+            app.world().get::<Player>(entity).unwrap().status,
+            PlayerStatus::Idle
+        );
+    }
+
+    #[test]
+    fn animation_uses_direction_and_movement_state() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .add_systems(Update, player_animations);
+        let mut player = player();
+        player.direction = Direction::Left;
+        let entity = app
+            .world_mut()
+            .spawn((
+                player,
+                AnimationTimer(Timer::from_seconds(0.1, TimerMode::Repeating)),
+                Sprite::from_atlas_image(Handle::default(), TextureAtlas::default()),
+            ))
+            .id();
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(101));
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<Sprite>(entity)
+                .unwrap()
+                .texture_atlas
+                .as_ref()
+                .unwrap()
+                .index,
+            4
+        );
+
+        app.world_mut().get_mut::<Player>(entity).unwrap().status = PlayerStatus::Walking;
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(101));
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<Sprite>(entity)
+                .unwrap()
+                .texture_atlas
+                .as_ref()
+                .unwrap()
+                .index,
+            5
+        );
     }
 }

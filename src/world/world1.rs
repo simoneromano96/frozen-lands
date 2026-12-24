@@ -1,27 +1,66 @@
-use bevy::prelude::Commands;
-use bevy_ecs_tilemap::{LayerBuilder, Tile, TileBundle};
+use bevy::prelude::*;
+use bevy_ecs_tilemap::prelude::*;
 
-const TILEMAP_COLUMNS: u16 = 32;
-const WORLD_DEFINITION: [u16; 3] = [2, 2, 2 * TILEMAP_COLUMNS];
-
-pub fn prepare_level(layer_builder: &mut LayerBuilder<TileBundle>, commands: &mut Commands) {
-    let mut index: usize = 0;
-
-    layer_builder.for_each_tiles_mut(|tile_entity, tile_data| {
-        // True here refers to tile visibility.
-        *tile_data = Some(TileBundle {
-            tile: Tile {
-                texture_index: *WORLD_DEFINITION.get(index).unwrap_or(&0),
-                visible: true,
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-        // Tile entity might not exist at this point so you'll need to create it.
-        if tile_entity.is_none() {
-            *tile_entity = Some(commands.spawn().id());
+pub fn prepare_level(
+    commands: &mut Commands,
+    tilemap: Entity,
+    storage: &mut TileStorage,
+    size: TilemapSize,
+) {
+    for y in 0..size.y {
+        for x in 0..size.x {
+            let position = TilePos { x, y };
+            // The original layer used Morton order for the first three tiles.
+            let texture_index = match (x, y) {
+                (0, 0) | (0, 1) => 2,
+                (1, 0) => 64,
+                _ => 0,
+            };
+            let tile = commands
+                .spawn(TileBundle {
+                    position,
+                    tilemap_id: TilemapId(tilemap),
+                    texture_index: TileTextureIndex(texture_index),
+                    ..default()
+                })
+                .id();
+            storage.set(&position, tile);
         }
-        index += 1;
-        commands.entity(tile_entity.unwrap());
-    });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creates_legacy_map_tiles() {
+        let mut app = App::new();
+        app.add_systems(Startup, |mut commands: Commands| {
+            let size = TilemapSize { x: 10, y: 10 };
+            let tilemap = commands.spawn_empty().id();
+            let mut storage = TileStorage::empty(size);
+            prepare_level(&mut commands, tilemap, &mut storage, size);
+            commands.entity(tilemap).insert(storage);
+        });
+        app.update();
+
+        let world = app.world_mut();
+        let mut maps = world.query::<(Entity, &TileStorage)>();
+        let map = maps.single(world).unwrap().0;
+        let mut query = world.query::<(Entity, &TilePos, &TileTextureIndex, &TilemapId)>();
+        let (_, storage) = maps.get(world, map).unwrap();
+        let tiles: Vec<_> = query.iter(world).collect();
+        assert_eq!(tiles.len(), 100);
+        for (entity, position, texture, tilemap_id) in tiles {
+            let expected = match (position.x, position.y) {
+                (0, 0) | (0, 1) => 2,
+                (1, 0) => 64,
+                _ => 0,
+            };
+            assert_eq!(texture.0, expected);
+            assert_eq!(tilemap_id.0, map);
+            assert_eq!(storage.get(position), Some(entity));
+        }
+    }
 }
