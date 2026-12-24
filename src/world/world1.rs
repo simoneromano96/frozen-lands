@@ -11,7 +11,7 @@ fn atlas(column: u32, row: u32, columns: u32) -> u32 {
     row * columns + column
 }
 
-fn ground(x: u32, y: u32) -> Option<u32> {
+pub(super) fn ground(x: u32, y: u32) -> Option<u32> {
     let grass = match (x * 11 + y * 7) % 13 {
         0 => 0,
         1 => 1,
@@ -111,7 +111,7 @@ fn forest_objects(x: u32, y: u32) -> Option<u32> {
     }
 }
 
-fn spawn_layer(
+pub(super) fn spawn_layer(
     commands: &mut Commands,
     texture: Handle<Image>,
     depth: f32,

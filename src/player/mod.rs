@@ -1,9 +1,24 @@
+mod attack;
 mod movement;
 
+use crate::GameLevel;
+pub(crate) use attack::{attack, Attackable};
 use bevy::prelude::*;
+pub(crate) use movement::move_player;
 
-#[derive(Component, Debug)]
-pub struct Health(f64);
+#[derive(Debug, PartialEq)]
+pub enum Health {
+    Finite(f64),
+    Infinite,
+}
+
+impl Health {
+    pub(crate) fn damage(&mut self, amount: f64) {
+        if let Self::Finite(health) = self {
+            *health = (*health - amount).max(0.0);
+        }
+    }
+}
 
 #[derive(Component, Debug)]
 pub struct Name(String);
@@ -31,8 +46,39 @@ pub struct Player {
     pub direction: Direction,
 }
 
+impl Player {
+    pub(crate) fn new(level: GameLevel) -> Self {
+        Self {
+            health: match level {
+                GameLevel::World => Health::Finite(100.0),
+                GameLevel::Test => Health::Infinite,
+            },
+            name: Name(String::from("Default name")),
+            status: PlayerStatus::Idle,
+            direction: Direction::Down,
+        }
+    }
+}
+
 #[derive(Component)]
 struct AnimationTimer(Timer);
+
+#[derive(Component)]
+struct HealthUi;
+
+fn update_health_ui(player: Query<&Player>, mut labels: Query<&mut Text, With<HealthUi>>) {
+    if let Ok(player) = player.single() {
+        let label = match player.health {
+            Health::Finite(health) => format!("Health: {health}"),
+            Health::Infinite => String::from("Health: Infinite"),
+        };
+        for mut text in &mut labels {
+            if text.0 != label {
+                text.0.clone_from(&label);
+            }
+        }
+    }
+}
 
 fn player_animations(
     time: Res<Time>,
@@ -74,17 +120,13 @@ fn setup(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut texture_atlases: ResMut<Assets<TextureAtlasLayout>>,
+    level: Res<GameLevel>,
 ) {
     let texture_handle = asset_server.load("player/spritesheet.png");
     let texture_atlas = TextureAtlasLayout::from_grid(UVec2::splat(48), 3, 4, None, None);
     let texture_atlas_handle = texture_atlases.add(texture_atlas);
 
-    let player = Player {
-        health: Health(100.0),
-        name: Name(String::from("Default name")),
-        status: PlayerStatus::Idle,
-        direction: Direction::Down,
-    };
+    let player = Player::new(*level);
 
     commands.spawn((
         Sprite::from_atlas_image(
@@ -98,16 +140,32 @@ fn setup(
         player,
         AnimationTimer(Timer::from_seconds(0.1, TimerMode::Repeating)),
     ));
+
+    commands.spawn((
+        HealthUi,
+        Text::new(""),
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(12),
+            left: px(12),
+            padding: UiRect::all(px(8)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
+    ));
 }
 
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup).add_systems(
-            Update,
-            (movement::move_player, follow_player, player_animations).chain(),
-        );
+        app.add_systems(Startup, setup)
+            .add_systems(
+                Update,
+                (move_player, attack, follow_player, player_animations).chain(),
+            )
+            .add_systems(Update, attack::expire_effects.after(attack))
+            .add_systems(PostUpdate, update_health_ui);
     }
 }
 
@@ -117,11 +175,37 @@ mod tests {
     use std::time::Duration;
 
     fn player() -> Player {
-        Player {
-            health: Health(100.0),
-            name: Name("Default name".into()),
-            status: PlayerStatus::Idle,
-            direction: Direction::Down,
+        Player::new(GameLevel::World)
+    }
+
+    #[test]
+    fn setup_selects_health_for_each_level() {
+        use bevy::asset::{AssetApp, AssetPlugin};
+
+        for (level, expected, label) in [
+            (GameLevel::World, Health::Finite(90.0), "Health: 90"),
+            (GameLevel::Test, Health::Infinite, "Health: Infinite"),
+        ] {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+                .init_asset::<Image>()
+                .init_asset::<TextureAtlasLayout>()
+                .insert_resource(level)
+                .add_systems(Startup, setup)
+                .add_systems(PostUpdate, update_health_ui);
+            app.update();
+
+            {
+                let world = app.world_mut();
+                let mut query = world.query::<&mut Player>();
+                let mut player = query.single_mut(world).unwrap();
+                player.health.damage(10.0);
+                assert_eq!(player.health, expected);
+            }
+            app.update();
+            let world = app.world_mut();
+            let mut labels = world.query_filtered::<&Text, With<HealthUi>>();
+            assert_eq!(labels.single(world).unwrap().0, label);
         }
     }
 

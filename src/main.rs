@@ -5,6 +5,12 @@ use bevy::{app::AppExit, prelude::*};
 use player::PlayerPlugin;
 use world::WorldPlugin;
 
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+enum GameLevel {
+    World,
+    Test,
+}
+
 fn setup_camera(mut commands: Commands) {
     commands.spawn(Camera2d);
 }
@@ -16,7 +22,14 @@ fn exit_on_escape(keyboard: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<A
 }
 
 fn main() {
+    let level = if std::env::args_os().skip(1).any(|arg| arg == "--test-level") {
+        GameLevel::Test
+    } else {
+        GameLevel::World
+    };
+
     App::new()
+        .insert_resource(level)
         .add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()))
         .add_plugins((PlayerPlugin, WorldPlugin))
         .add_systems(Startup, setup_camera)
