@@ -11,10 +11,10 @@ fn setup(
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     level: Res<GameLevel>,
 ) {
-    let farmland = asset_server.load("tiles/farmland_64x64.png");
+    let farmland = asset_server.load("tiles/frostland_farmland_64x64.png");
     match *level {
         GameLevel::World => {
-            let forest = asset_server.load("tiles/forest_64x64.png");
+            let forest = asset_server.load("tiles/frostland_forest_64x64.png");
             world1::prepare_level(&mut commands, farmland, forest);
         }
         GameLevel::Test => test_level::prepare_level(&mut commands, farmland, &mut layouts),

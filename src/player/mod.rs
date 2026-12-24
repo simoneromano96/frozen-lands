@@ -2,7 +2,7 @@ mod attack;
 mod movement;
 
 use crate::GameLevel;
-pub(crate) use attack::{attack, Attackable};
+pub(crate) use attack::{attack, spawn_hit_effect, Attackable};
 use bevy::prelude::*;
 pub(crate) use movement::move_player;
 
@@ -123,6 +123,7 @@ fn setup(
     level: Res<GameLevel>,
 ) {
     let texture_handle = asset_server.load("player/spritesheet.png");
+    commands.insert_resource(attack::AttackAssets(asset_server.load("player/sword.png")));
     let texture_atlas = TextureAtlasLayout::from_grid(UVec2::splat(48), 3, 4, None, None);
     let texture_atlas_handle = texture_atlases.add(texture_atlas);
 

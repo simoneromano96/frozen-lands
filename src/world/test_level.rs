@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
 use super::world1;
-use crate::player::{Attackable, Player};
+use crate::player::{spawn_hit_effect, Attackable, Health, Player};
 
 const ENEMY_SPEED: f32 = 95.0;
 const ATTACK_RANGE: f32 = 56.0;
@@ -92,6 +92,7 @@ pub(super) fn prepare_level(
 }
 
 pub(super) fn update_enemies(
+    mut commands: Commands,
     time: Res<Time>,
     mut player: Query<(&mut Player, &Transform), Without<Enemy>>,
     mut enemies: Query<(&mut Enemy, &mut Transform, &mut Sprite), Without<Player>>,
@@ -111,7 +112,15 @@ pub(super) fn update_enemies(
         } else {
             enemy.attack_timer.tick(time.delta());
             if enemy.attack_timer.just_finished() {
+                let takes_damage = matches!(&player.health, Health::Finite(_));
                 player.health.damage(ATTACK_DAMAGE);
+                if takes_damage {
+                    spawn_hit_effect(
+                        &mut commands,
+                        player_transform.translation.truncate(),
+                        Color::srgba(1.0, 0.32, 0.26, 1.0),
+                    );
+                }
             }
         }
 
@@ -214,6 +223,15 @@ mod tests {
             app.world().get::<Player>(player).unwrap().health,
             Health::Finite(90.0)
         );
+        let world = app.world_mut();
+        let mut transforms = world.query::<&Transform>();
+        assert_eq!(
+            transforms
+                .iter(world)
+                .filter(|transform| transform.translation.z == 4.0)
+                .count(),
+            9
+        );
 
         app.world_mut().get_mut::<Player>(player).unwrap().health = Health::Infinite;
         for _ in 0..5 {
@@ -225,6 +243,15 @@ mod tests {
         assert_eq!(
             app.world().get::<Player>(player).unwrap().health,
             Health::Infinite
+        );
+        let world = app.world_mut();
+        let mut transforms = world.query::<&Transform>();
+        assert_eq!(
+            transforms
+                .iter(world)
+                .filter(|transform| transform.translation.z == 4.0)
+                .count(),
+            9
         );
     }
 

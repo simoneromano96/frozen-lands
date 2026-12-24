@@ -12,8 +12,9 @@ Bevy 0.20 requires Rust 1.97.1 or newer. On Linux, Bevy also requires the
 native dependencies listed in its [Linux setup guide](https://github.com/bevyengine/bevy/blob/main/docs/linux_dependencies.md).
 
 Move with WASD, hold left Shift to run, press Space to attack in the direction
-you face, and press Escape to quit. The camera follows the player through a
-small campsite, farmland, and forest, with a road crossing the river.
+you face (nearby enemies can be hit from any side), and press Escape to quit.
+The camera follows the player through a snowbound campsite, frozen fields, and
+frosted forest, with a road crossing an icy river.
 
 Run the enemy test arena with:
 
