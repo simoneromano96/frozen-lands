@@ -60,6 +60,16 @@ fn player_animations(
     }
 }
 
+fn follow_player(
+    player: Query<&Transform, With<Player>>,
+    mut camera: Query<&mut Transform, (With<Camera2d>, Without<Player>)>,
+) {
+    if let (Ok(player), Ok(mut camera)) = (player.single(), camera.single_mut()) {
+        camera.translation.x = player.translation.x;
+        camera.translation.y = player.translation.y;
+    }
+}
+
 fn setup(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -94,8 +104,10 @@ pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup)
-            .add_systems(Update, (movement::move_player, player_animations).chain());
+        app.add_systems(Startup, setup).add_systems(
+            Update,
+            (movement::move_player, follow_player, player_animations).chain(),
+        );
     }
 }
 
@@ -157,6 +169,37 @@ mod tests {
         assert_eq!(
             app.world().get::<Player>(entity).unwrap().status,
             PlayerStatus::Idle
+        );
+    }
+
+    #[test]
+    fn camera_follows_player_after_movement_and_preserves_depth() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, (movement::move_player, follow_player).chain());
+        app.world_mut()
+            .spawn((player(), Transform::from_xyz(10.0, -20.0, 2.0)));
+        let camera = app
+            .world_mut()
+            .spawn((Camera2d, Transform::from_xyz(0.0, 0.0, 1000.0)))
+            .id();
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyD);
+        app.update();
+        assert_eq!(
+            app.world().get::<Transform>(camera).unwrap().translation,
+            Vec3::new(18.0, -20.0, 1000.0)
+        );
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        app.update();
+        assert_eq!(
+            app.world().get::<Transform>(camera).unwrap().translation,
+            Vec3::new(26.0, -12.0, 1000.0)
         );
     }
 
