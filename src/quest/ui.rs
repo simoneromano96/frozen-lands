@@ -90,14 +90,8 @@ pub(super) fn setup_quest_ui(mut commands: Commands) {
 pub(super) fn update_quest_ui(
     journal: Res<QuestJournal>,
     dialog: Option<Res<ActiveDialog>>,
-    mut tracker: Query<
-        (&mut Text, &mut Visibility),
-        (With<QuestTrackerUi>, Without<DialogBoxUi>),
-    >,
-    mut dialog_vis: Query<
-        &mut Visibility,
-        (With<DialogBoxUi>, Without<QuestTrackerUi>),
-    >,
+    mut tracker: Query<(&mut Text, &mut Visibility), (With<QuestTrackerUi>, Without<DialogBoxUi>)>,
+    mut dialog_vis: Query<&mut Visibility, (With<DialogBoxUi>, Without<QuestTrackerUi>)>,
     mut speaker_text: Query<
         &mut Text,
         (
@@ -139,11 +133,11 @@ pub(super) fn update_quest_ui(
                 } else {
                     lines.push(format!("• {}\n  {}", def.title, def.summary));
                 }
-            }
+            },
             Some(QuestStatus::ReadyToTurnIn) => {
                 lines.push(format!("? {} — Ready to turn in!", def.title));
-            }
-            _ => {}
+            },
+            _ => {},
         }
     }
 
@@ -174,24 +168,24 @@ pub(super) fn update_quest_ui(
     let line = &active.lines[active.line_index.min(active.lines.len().saturating_sub(1))];
     let header = format!("{} — {}", line.speaker, active.npc_role);
     let is_last = active.line_index + 1 >= active.lines.len();
-    let hint = if !is_last {
-        "[E / Space / Enter] Next"
-    } else {
+    let hint = if is_last {
         match active.on_finish {
             DialogAction::AcceptQuest(_) => "[E / Space / Enter] Accept Quest",
             DialogAction::CompleteQuest(_) => "[E / Space / Enter] Complete Quest & Claim Reward",
             DialogAction::None => "[E / Space / Enter] Close",
         }
+    } else {
+        "[E / Space / Enter] Next"
     };
 
     for mut t in &mut speaker_text {
         if t.0 != header {
-            t.0 = header.clone();
+            t.0.clone_from(&header);
         }
     }
     for mut t in &mut body_text {
         if t.0 != line.text {
-            t.0 = line.text.clone();
+            t.0.clone_from(&line.text);
         }
     }
     for mut t in &mut hint_text {

@@ -18,8 +18,7 @@ enum GameLevel {
     Test,
 }
 
-fn select_level(args: impl Iterator<Item = OsString>) -> Result<GameLevel, String> {
-    let mut args = args.peekable();
+fn select_level(mut args: impl Iterator<Item = OsString>) -> Result<GameLevel, String> {
     let mut selected = None;
 
     while let Some(argument) = args.next() {
@@ -28,7 +27,7 @@ fn select_level(args: impl Iterator<Item = OsString>) -> Result<GameLevel, Strin
                 if selected.replace(GameLevel::Test).is_some() {
                     return Err("choose either --test-level or --level, not both".into());
                 }
-            }
+            },
             Some("--level") => {
                 if selected.is_some() {
                     return Err("choose either --test-level or --level, not both".into());
@@ -38,8 +37,8 @@ fn select_level(args: impl Iterator<Item = OsString>) -> Result<GameLevel, Strin
                     .and_then(|value| value.into_string().ok())
                     .ok_or_else(|| "--level requires a UTF-8 asset path".to_string())?;
                 selected = Some(GameLevel::Ron(path));
-            }
-            _ => {}
+            },
+            _ => {},
         }
     }
 
@@ -62,7 +61,7 @@ fn main() {
         Err(error) => {
             eprintln!("{error}");
             std::process::exit(2);
-        }
+        },
     };
 
     App::new()
@@ -88,25 +87,16 @@ mod tests {
     #[test]
     fn selects_external_levels_or_the_hard_coded_test_arena() {
         assert_eq!(
-            select_level(
-                ["--level", "levels/custom.ron"]
-                    .into_iter()
-                    .map(OsString::from)
-            ),
+            select_level(["--level", "levels/custom.ron"].into_iter().map(OsString::from)),
             Ok(GameLevel::Ron("levels/custom.ron".into()))
         );
         assert_eq!(
-            select_level(["--test-level"].into_iter().map(OsString::from)),
+            select_level(std::iter::once("--test-level").map(OsString::from)),
             Ok(GameLevel::Test)
         );
-        assert_eq!(
-            select_level(std::iter::empty()),
-            Ok(GameLevel::Ron("levels/intro.ron".into()))
-        );
+        assert_eq!(select_level(std::iter::empty()), Ok(GameLevel::Ron("levels/intro.ron".into())));
         assert!(select_level(
-            ["--level", "levels/custom.ron", "--test-level"]
-                .into_iter()
-                .map(OsString::from)
+            ["--level", "levels/custom.ron", "--test-level"].into_iter().map(OsString::from)
         )
         .is_err());
     }

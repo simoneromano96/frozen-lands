@@ -217,10 +217,7 @@ impl ItemCatalog {
             if item.id.trim().is_empty() || !ids.insert(item.id.as_str()) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!(
-                        "item catalog '{}': duplicate or empty item id '{}'",
-                        self.id, item.id
-                    ),
+                    format!("item catalog '{}': duplicate or empty item id '{}'", self.id, item.id),
                 ));
             }
             if item.name.trim().is_empty() || !names.insert(item.name.as_str()) {
@@ -279,7 +276,7 @@ impl ItemCatalog {
                                     self.id, item.id
                                 ),
                             ));
-                        }
+                        },
                         ItemRole::Shield | ItemRole::Lantern if hand.weapon.is_some() => {
                             return Err(io::Error::new(
                                 io::ErrorKind::InvalidData,
@@ -288,8 +285,8 @@ impl ItemCatalog {
                                     self.id, item.id
                                 ),
                             ));
-                        }
-                        _ => {}
+                        },
+                        _ => {},
                     }
                     if hand.role == ItemRole::Bow && hand.handedness != Handedness::TwoHanded {
                         return Err(io::Error::new(
@@ -327,9 +324,7 @@ impl ItemCatalog {
                                 ),
                             ));
                         }
-                        if !weapon.cone_dot.is_finite()
-                            || !(0.0..=1.0).contains(&weapon.cone_dot)
-                        {
+                        if !weapon.cone_dot.is_finite() || !(0.0..=1.0).contains(&weapon.cone_dot) {
                             return Err(io::Error::new(
                                 io::ErrorKind::InvalidData,
                                 format!(
@@ -352,7 +347,7 @@ impl ItemCatalog {
                             ));
                         }
                     }
-                }
+                },
                 ItemKind::Clothing(clothing) => {
                     if clothing.sheet.trim().is_empty() {
                         return Err(io::Error::new(
@@ -372,7 +367,7 @@ impl ItemCatalog {
                             ),
                         ));
                     }
-                }
+                },
             }
         }
         Ok(())
@@ -441,7 +436,7 @@ impl ItemRegistry {
                         "Failed to parse runtime equipment catalog: {error}; using embedded copy"
                     );
                     embedded
-                }
+                },
             },
             Err(_) => embedded,
         };
@@ -449,11 +444,7 @@ impl ItemRegistry {
     }
 
     pub fn from_catalog(catalog: &ItemCatalog) -> Self {
-        let mut registry = Self {
-            items: HashMap::new(),
-            order: Vec::new(),
-            generation: 0,
-        };
+        let mut registry = Self { items: HashMap::new(), order: Vec::new(), generation: 0 };
         for def in &catalog.items {
             let id = ItemId::new(def.id.clone());
             registry.order.push(id.clone());
@@ -508,28 +499,20 @@ impl ItemRegistry {
     }
 
     pub fn is_bow(&self, id: &ItemId) -> bool {
-        self.get(id)
-            .and_then(ItemDefinition::role)
-            .is_some_and(|role| role == ItemRole::Bow)
+        self.get(id).and_then(ItemDefinition::role).is_some_and(|role| role == ItemRole::Bow)
     }
 
     pub fn is_shield(&self, id: &ItemId) -> bool {
-        self.get(id)
-            .and_then(ItemDefinition::role)
-            .is_some_and(|role| role == ItemRole::Shield)
+        self.get(id).and_then(ItemDefinition::role).is_some_and(|role| role == ItemRole::Shield)
     }
 
     #[allow(dead_code)]
     pub fn is_lantern(&self, id: &ItemId) -> bool {
-        self.get(id)
-            .and_then(ItemDefinition::role)
-            .is_some_and(|role| role == ItemRole::Lantern)
+        self.get(id).and_then(ItemDefinition::role).is_some_and(|role| role == ItemRole::Lantern)
     }
 
     pub fn is_weapon(&self, id: &ItemId) -> bool {
-        self.get(id)
-            .and_then(ItemDefinition::role)
-            .is_some_and(ItemRole::is_weapon)
+        self.get(id).and_then(ItemDefinition::role).is_some_and(ItemRole::is_weapon)
     }
 
     pub fn handedness(&self, id: &ItemId) -> Option<Handedness> {
@@ -548,15 +531,11 @@ impl ItemRegistry {
     }
 
     pub fn name<'a>(&'a self, id: &'a ItemId) -> &'a str {
-        self.get(id)
-            .map(|def| def.name.as_str())
-            .unwrap_or(id.0.as_str())
+        self.get(id).map(|def| def.name.as_str()).unwrap_or(id.0.as_str())
     }
 
     pub fn short_name<'a>(&'a self, id: &'a ItemId) -> &'a str {
-        self.get(id)
-            .map(|def| def.short_name.as_str())
-            .unwrap_or(id.0.as_str())
+        self.get(id).map(|def| def.short_name.as_str()).unwrap_or(id.0.as_str())
     }
 
     pub fn description<'a>(&'a self, id: &'a ItemId) -> &'a str {
@@ -576,9 +555,7 @@ impl ItemRegistry {
     }
 
     pub fn attributes(&self, id: &ItemId) -> ItemAttributes {
-        self.get(id)
-            .map(ItemDefinition::attributes)
-            .unwrap_or_default()
+        self.get(id).map(ItemDefinition::attributes).unwrap_or_default()
     }
 }
 
@@ -592,10 +569,7 @@ mod tests {
     }
 
     fn asset_exists(rel_path: &str) -> bool {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("assets")
-            .join(rel_path)
-            .exists()
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(rel_path).exists()
     }
 
     fn custom_pack_ron() -> &'static str {
@@ -706,38 +680,27 @@ mod tests {
     #[test]
     fn catalog_validation_rejects_bad_definitions() {
         // Duplicate ids
-        let dup = ItemRegistry::EMBEDDED_CATALOG.replace(
-            "id: \"viking_bearded_axe\"",
-            "id: \"frostbrand\"",
-        );
+        let dup = ItemRegistry::EMBEDDED_CATALOG
+            .replace("id: \"viking_bearded_axe\"", "id: \"frostbrand\"");
         assert!(parse_item_catalog(dup.as_bytes()).is_err());
 
         // Empty icon path
-        let empty_icon = ItemRegistry::EMBEDDED_CATALOG.replace(
-            "icon: \"items/sword_frostbrand.png\"",
-            "icon: \"\"",
-        );
+        let empty_icon = ItemRegistry::EMBEDDED_CATALOG
+            .replace("icon: \"items/sword_frostbrand.png\"", "icon: \"\"");
         assert!(parse_item_catalog(empty_icon.as_bytes()).is_err());
 
         // Empty clothing sheet path
-        let empty_sheet = ItemRegistry::EMBEDDED_CATALOG.replace(
-            "sheet: \"player/clothing/outer_crimson.png\"",
-            "sheet: \"\"",
-        );
+        let empty_sheet = ItemRegistry::EMBEDDED_CATALOG
+            .replace("sheet: \"player/clothing/outer_crimson.png\"", "sheet: \"\"");
         assert!(parse_item_catalog(empty_sheet.as_bytes()).is_err());
 
         // Negative damage
-        let negative_damage = ItemRegistry::EMBEDDED_CATALOG.replace(
-            "damage: 25.0,",
-            "damage: -5.0,",
-        );
+        let negative_damage =
+            ItemRegistry::EMBEDDED_CATALOG.replace("damage: 25.0,", "damage: -5.0,");
         assert!(parse_item_catalog(negative_damage.as_bytes()).is_err());
 
         // Out-of-range cone_dot
-        let bad_cone = ItemRegistry::EMBEDDED_CATALOG.replace(
-            "cone_dot: 0.5,",
-            "cone_dot: 1.5,",
-        );
+        let bad_cone = ItemRegistry::EMBEDDED_CATALOG.replace("cone_dot: 0.5,", "cone_dot: 1.5,");
         assert!(parse_item_catalog(bad_cone.as_bytes()).is_err());
 
         // Out-of-range spark color
@@ -748,10 +711,8 @@ mod tests {
         assert!(parse_item_catalog(bad_spark.as_bytes()).is_err());
 
         // Melee without weapon stats
-        let melee_no_weapon = ItemRegistry::EMBEDDED_CATALOG.replace(
-            "weapon: Some((",
-            "weapon: None, //",
-        );
+        let melee_no_weapon =
+            ItemRegistry::EMBEDDED_CATALOG.replace("weapon: Some((", "weapon: None, //");
         // The replacement leaves the weapon block dangling, so this must fail too;
         // also test a structurally valid catalog directly.
         assert!(parse_item_catalog(melee_no_weapon.as_bytes()).is_err());
@@ -761,7 +722,7 @@ mod tests {
             id: "bad".into(),
             name: "Bad".into(),
             short_name: "Bad".into(),
-            description: "".into(),
+            description: String::new(),
             icon: "items/sword_frostbrand.png".into(),
             kind: ItemKind::Hand(HandDefinition {
                 handedness: Handedness::MainHand,
@@ -772,14 +733,11 @@ mod tests {
                 weapon: None,
             }),
         };
-        let catalog = ItemCatalog {
-            id: "test".into(),
-            name: "Test".into(),
-            items: vec![base_item.clone()],
-        };
+        let catalog =
+            ItemCatalog { id: "test".into(), name: "Test".into(), items: vec![base_item.clone()] };
         assert!(catalog.validate().is_err());
 
-        let mut nan_weapon = base_item.clone();
+        let mut nan_weapon = base_item;
         if let ItemKind::Hand(hand) = &mut nan_weapon.kind {
             hand.weapon = Some(WeaponStatsDef {
                 range: 10.0,
@@ -792,18 +750,15 @@ mod tests {
                 spark_color: [1.0, 1.0, 1.0, 1.0],
             });
         }
-        let catalog = ItemCatalog {
-            id: "test".into(),
-            name: "Test".into(),
-            items: vec![nan_weapon],
-        };
+        let catalog =
+            ItemCatalog { id: "test".into(), name: "Test".into(), items: vec![nan_weapon] };
         assert!(catalog.validate().is_err());
 
         let shield_with_weapon = ItemDefinition {
             id: "bad_shield".into(),
             name: "Bad Shield".into(),
             short_name: "Bad Shield".into(),
-            description: "".into(),
+            description: String::new(),
             icon: "items/shield_nordic_oak.png".into(),
             kind: ItemKind::Hand(HandDefinition {
                 handedness: Handedness::OffHand,
@@ -823,18 +778,15 @@ mod tests {
                 }),
             }),
         };
-        let catalog = ItemCatalog {
-            id: "test".into(),
-            name: "Test".into(),
-            items: vec![shield_with_weapon],
-        };
+        let catalog =
+            ItemCatalog { id: "test".into(), name: "Test".into(), items: vec![shield_with_weapon] };
         assert!(catalog.validate().is_err());
 
         let bow_main_hand = ItemDefinition {
             id: "bad_bow".into(),
             name: "Bad Bow".into(),
             short_name: "Bad Bow".into(),
-            description: "".into(),
+            description: String::new(),
             icon: "items/bow_nordic.png".into(),
             kind: ItemKind::Hand(HandDefinition {
                 handedness: Handedness::MainHand,
@@ -854,11 +806,8 @@ mod tests {
                 }),
             }),
         };
-        let catalog = ItemCatalog {
-            id: "test".into(),
-            name: "Test".into(),
-            items: vec![bow_main_hand],
-        };
+        let catalog =
+            ItemCatalog { id: "test".into(), name: "Test".into(), items: vec![bow_main_hand] };
         assert!(catalog.validate().is_err());
     }
 

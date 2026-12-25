@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use crate::inventory::{ItemId, ItemRegistry, Inventory, InventoryUiState};
+use crate::inventory::{Inventory, InventoryUiState, ItemId, ItemRegistry};
 use crate::quest::{ActiveDialog, QuestJournal};
-use crate::world::Enemy;
+use crate::world::{y_sort_z, Enemy, SCENE_TOP_OVERLAY_Z};
 
 use super::{Direction, Player};
 
@@ -43,12 +43,7 @@ impl Default for CombatState {
     fn default() -> Self {
         let mut cooldown = Timer::from_seconds(PARRY_COOLDOWN_SECS, TimerMode::Once);
         cooldown.set_elapsed(cooldown.duration());
-        Self {
-            parry_timer: None,
-            parry_cooldown: cooldown,
-            bow_drawing: false,
-            bow_charge: 0.0,
-        }
+        Self { parry_timer: None, parry_cooldown: cooldown, bow_drawing: false, bow_charge: 0.0 }
     }
 }
 
@@ -119,9 +114,10 @@ pub(crate) fn vec_from_direction(d: Direction) -> Vec2 {
 }
 
 pub(crate) fn spawn_hit_effect(commands: &mut Commands, position: Vec2, color: Color) {
+    let z = y_sort_z(position.y - 28.0) + 0.02;
     commands.spawn((
         Sprite::from_color(Color::srgba(1.0, 0.98, 0.82, 0.95), Vec2::splat(18.0)),
-        Transform::from_xyz(position.x, position.y, 5.3),
+        Transform::from_xyz(position.x, position.y, z),
         HitSpark {
             timer: Timer::from_seconds(0.18, TimerMode::Once),
             velocity: Vec2::ZERO,
@@ -133,7 +129,7 @@ pub(crate) fn spawn_hit_effect(commands: &mut Commands, position: Vec2, color: C
         let angle = std::f32::consts::TAU * index as f32 / 8.0;
         commands.spawn((
             Sprite::from_color(color, Vec2::new(4.0, 11.0)),
-            Transform::from_xyz(position.x, position.y, 5.3)
+            Transform::from_xyz(position.x, position.y, z)
                 .with_rotation(Quat::from_rotation_z(angle)),
             HitSpark {
                 timer: Timer::from_seconds(0.24, TimerMode::Once),
@@ -168,8 +164,12 @@ pub(crate) fn spawn_projectile(
     };
     commands.spawn((
         Sprite::from_color(color, size),
-        Transform::from_xyz(origin.x + dir.x * 20.0, origin.y + dir.y * 20.0, 5.1)
-            .with_rotation(Quat::from_rotation_z(angle)),
+        Transform::from_xyz(
+            origin.x + dir.x * 20.0,
+            origin.y + dir.y * 20.0,
+            y_sort_z(origin.y - 32.0) + 0.03,
+        )
+        .with_rotation(Quat::from_rotation_z(angle)),
         PlayerProjectile {
             kind,
             velocity: dir * speed,
@@ -199,11 +199,7 @@ pub(crate) fn apply_damage_to_target(
         return;
     }
     if let Some(enemy) = enemy {
-        let effective = if enemy.is_staggered() {
-            damage * STAGGERED_DAMAGE_MUL
-        } else {
-            damage
-        };
+        let effective = if enemy.is_staggered() { damage * STAGGERED_DAMAGE_MUL } else { damage };
         enemy.hp -= effective;
         enemy.hit_flash = Some(Timer::from_seconds(0.18, TimerMode::Once));
         if chill_secs > 0.0 {
@@ -232,14 +228,14 @@ pub(crate) fn setup_combat_visuals(mut commands: Commands) {
     commands.spawn((
         TargetReticle,
         Sprite::from_color(Color::srgba(1.0, 0.36, 0.28, 0.55), Vec2::splat(64.0)),
-        Transform::from_xyz(0.0, 0.0, 1.85),
+        Transform::from_xyz(0.0, 0.0, SCENE_TOP_OVERLAY_Z),
         Visibility::Hidden,
     ));
     // Compact charge bar drawn right above Cassian while holding RMB to draw a bow
     commands.spawn((
         BowChargeBar,
         Sprite::from_color(Color::srgba(0.58, 0.90, 1.0, 0.92), Vec2::new(48.0, 6.0)),
-        Transform::from_xyz(0.0, 0.0, 5.4),
+        Transform::from_xyz(0.0, 0.0, SCENE_TOP_OVERLAY_Z),
         Visibility::Hidden,
     ));
 }
@@ -303,23 +299,18 @@ pub(crate) fn handle_parry_and_bow(
     }
 
     let is_bow = inventory.is_some_and(|inv| {
-        inv.equipped_hands
-            .main_hand
-            .as_ref()
-            .is_some_and(|id| registry.is_bow(id))
+        inv.equipped_hands.main_hand.as_ref().is_some_and(|id| registry.is_bow(id))
     });
     let has_shield = inventory.is_some_and(|inv| {
-        inv.equipped_hands
-            .off_hand
-            .as_ref()
-            .is_some_and(|id| registry.is_shield(id))
+        inv.equipped_hands.off_hand.as_ref().is_some_and(|id| registry.is_shield(id))
     });
     let origin = transform.translation.truncate();
 
     if is_bow {
         if mouse.pressed(MouseButton::Right) {
             combat.bow_drawing = true;
-            combat.bow_charge = (combat.bow_charge + time.delta_secs() / BOW_FULL_DRAW_SECS).min(1.0);
+            combat.bow_charge =
+                (combat.bow_charge + time.delta_secs() / BOW_FULL_DRAW_SECS).min(1.0);
             if let Some(cursor) = cursor_world.0 {
                 let d = cursor - origin;
                 if d.length_squared() > 1.0 {
@@ -354,11 +345,7 @@ pub(crate) fn handle_parry_and_bow(
         combat.bow_drawing = false;
         combat.bow_charge = 0.0;
         if mouse.just_pressed(MouseButton::Right) && combat.parry_cooldown.is_finished() {
-            let window = if has_shield {
-                SHIELD_PARRY_WINDOW_SECS
-            } else {
-                PARRY_WINDOW_SECS
-            };
+            let window = if has_shield { SHIELD_PARRY_WINDOW_SECS } else { PARRY_WINDOW_SECS };
             combat.parry_timer = Some(Timer::from_seconds(window, TimerMode::Once));
             combat.parry_cooldown.reset();
             let dir = cursor_world
@@ -371,8 +358,12 @@ pub(crate) fn handle_parry_and_bow(
             let angle = norm.y.atan2(norm.x);
             commands.spawn((
                 Sprite::from_color(Color::srgba(1.0, 0.90, 0.46, 0.78), Vec2::new(10.0, 52.0)),
-                Transform::from_xyz(origin.x + norm.x * 26.0, origin.y + norm.y * 26.0, 3.3)
-                    .with_rotation(Quat::from_rotation_z(angle)),
+                Transform::from_xyz(
+                    origin.x + norm.x * 26.0,
+                    origin.y + norm.y * 26.0,
+                    y_sort_z(origin.y - 32.0) + 0.04,
+                )
+                .with_rotation(Quat::from_rotation_z(angle)),
                 ParryEffect {
                     timer: Timer::from_seconds(window, TimerMode::Once),
                     direction: norm,
@@ -392,19 +383,9 @@ pub(crate) fn attack(
     cursor_world: Res<CursorWorldPos>,
     hovered: Res<HoveredEnemy>,
     mut quest_journal: Option<ResMut<QuestJournal>>,
-    mut player: Query<(
-        &mut Player,
-        &Transform,
-        Option<&Inventory>,
-        Option<&mut CombatState>,
-    )>,
+    mut player: Query<(&mut Player, &Transform, Option<&Inventory>, Option<&mut CombatState>)>,
     mut targets: Query<
-        (
-            Entity,
-            &Transform,
-            Option<&mut TrainingDummy>,
-            Option<&mut Enemy>,
-        ),
+        (Entity, &Transform, Option<&mut TrainingDummy>, Option<&mut Enemy>),
         (With<Attackable>, Without<Player>),
     >,
     assets: Option<Res<AttackAssets>>,
@@ -420,10 +401,7 @@ pub(crate) fn attack(
     let default_weapon = ItemId::new(DEFAULT_WEAPON_ID);
     let (active_weapon, stats) = match inventory {
         Some(inv) => inv.effective_weapon_stats(&registry),
-        None => (
-            Some(default_weapon.clone()),
-            registry.weapon_stats(&default_weapon),
-        ),
+        None => (Some(default_weapon.clone()), registry.weapon_stats(&default_weapon)),
     };
 
     let origin = transform.translation.truncate();
@@ -439,11 +417,7 @@ pub(crate) fn attack(
     // Bow attack fires an arrow projectile (charged if currently drawing!)
     if active_weapon.as_ref().is_some_and(|id| registry.is_bow(id)) {
         let charge = if let Some(combat) = combat_opt.as_mut() {
-            let c = if combat.bow_drawing {
-                combat.bow_charge.clamp(0.0, 1.0)
-            } else {
-                0.30
-            };
+            let c = if combat.bow_drawing { combat.bow_charge.clamp(0.0, 1.0) } else { 0.30 };
             combat.bow_drawing = false;
             combat.bow_charge = 0.0;
             c
@@ -513,7 +487,7 @@ pub(crate) fn attack(
                 let mut s = Sprite::from_image(handle.clone());
                 s.custom_size = Some(Vec2::splat(stats.sprite_size));
                 s
-            }
+            },
             None => Sprite::from_color(stats.spark_color, Vec2::new(stats.sprite_size, 8.0)),
         },
         (Some(_), None) => Sprite::from_color(stats.spark_color, Vec2::new(stats.sprite_size, 8.0)),
@@ -524,9 +498,10 @@ pub(crate) fn attack(
     };
     commands.spawn((
         sprite,
-        Transform::from_xyz(position.x, position.y, 5.0).with_rotation(Quat::from_rotation_z(
-            facing_angle - std::f32::consts::FRAC_PI_4 - half_arc,
-        )),
+        Transform::from_xyz(position.x, position.y, y_sort_z(origin.y - 32.0) + 0.02)
+            .with_rotation(Quat::from_rotation_z(
+                facing_angle - std::f32::consts::FRAC_PI_4 - half_arc,
+            )),
         AttackEffect {
             timer: Timer::from_seconds(stats.swing_duration, TimerMode::Once),
             origin,
@@ -552,12 +527,7 @@ pub(crate) fn update_projectiles(
     mut quest_journal: Option<ResMut<QuestJournal>>,
     mut projectiles: Query<(Entity, &mut PlayerProjectile, &mut Transform), Without<Attackable>>,
     mut targets: Query<
-        (
-            Entity,
-            &Transform,
-            Option<&mut TrainingDummy>,
-            Option<&mut Enemy>,
-        ),
+        (Entity, &Transform, Option<&mut TrainingDummy>, Option<&mut Enemy>),
         (With<Attackable>, Without<PlayerProjectile>),
     >,
 ) {
@@ -566,6 +536,7 @@ pub(crate) fn update_projectiles(
         let prev_pos = proj_tf.translation.truncate();
         proj_tf.translation += (proj.velocity * time.delta_secs()).extend(0.0);
         let next_pos = proj_tf.translation.truncate();
+        proj_tf.translation.z = y_sort_z(next_pos.y) + 0.03;
 
         let mut hit = false;
         for (target_entity, target_tf, mut dummy, mut enemy) in &mut targets {
@@ -598,14 +569,23 @@ pub(crate) fn update_projectiles(
 pub(crate) fn update_target_reticle(
     hovered: Res<HoveredEnemy>,
     targets: Query<&Transform, (With<Attackable>, Without<TargetReticle>, Without<BowChargeBar>)>,
-    players: Query<(&Transform, &CombatState), (With<Player>, Without<TargetReticle>, Without<BowChargeBar>)>,
-    mut reticle: Query<(&mut Transform, &mut Visibility, &mut Sprite), (With<TargetReticle>, Without<BowChargeBar>)>,
-    mut charge_bar: Query<(&mut Transform, &mut Visibility, &mut Sprite), (With<BowChargeBar>, Without<TargetReticle>)>,
+    players: Query<
+        (&Transform, &CombatState),
+        (With<Player>, Without<TargetReticle>, Without<BowChargeBar>),
+    >,
+    mut reticle: Query<
+        (&mut Transform, &mut Visibility, &mut Sprite),
+        (With<TargetReticle>, Without<BowChargeBar>),
+    >,
+    mut charge_bar: Query<
+        (&mut Transform, &mut Visibility, &mut Sprite),
+        (With<BowChargeBar>, Without<TargetReticle>),
+    >,
 ) {
     if let Ok((mut tf, mut vis, mut sprite)) = reticle.single_mut() {
         if let Some(target_entity) = hovered.0 {
             if let Ok(target_tf) = targets.get(target_entity) {
-                tf.translation = target_tf.translation.truncate().extend(1.85);
+                tf.translation = target_tf.translation.truncate().extend(SCENE_TOP_OVERLAY_Z);
                 sprite.color = Color::srgba(1.0, 0.38, 0.28, 0.42);
                 *vis = Visibility::Visible;
             } else {
@@ -620,7 +600,7 @@ pub(crate) fn update_target_reticle(
         if let Ok((player_tf, combat)) = players.single() {
             if combat.bow_drawing {
                 let p = player_tf.translation.truncate();
-                tf.translation = Vec3::new(p.x, p.y + 44.0, 5.4);
+                tf.translation = Vec3::new(p.x, p.y + 44.0, SCENE_TOP_OVERLAY_Z);
                 sprite.custom_size = Some(Vec2::new(8.0 + 44.0 * combat.bow_charge, 6.0));
                 sprite.color = if combat.bow_charge >= 0.98 {
                     Color::srgba(1.0, 0.88, 0.36, 0.96)
@@ -660,7 +640,8 @@ pub(super) fn expire_effects(
         let swing = (progress - 0.5) * effect.swing_arc;
         let facing_angle = effect.direction.y.atan2(effect.direction.x);
         let offset = Vec2::from_angle(facing_angle + swing) * (22.0 + 10.0 * progress);
-        transform.translation = (effect.origin + offset).extend(5.0);
+        transform.translation =
+            (effect.origin + offset).extend(y_sort_z(effect.origin.y - 32.0) + 0.02);
         transform.rotation =
             Quat::from_rotation_z(facing_angle - std::f32::consts::FRAC_PI_4 + swing);
         let scale = 0.85 + (1.0 - (progress * 2.0 - 1.0).abs()) * 0.3;
@@ -675,7 +656,8 @@ pub(super) fn expire_effects(
         let finished = parry.timer.tick(time.delta()).just_finished();
         let progress = parry.timer.fraction();
         if let Some(p) = player_pos {
-            transform.translation = (p + parry.direction * 26.0).extend(5.2);
+            transform.translation =
+                (p + parry.direction * 26.0).extend(y_sort_z(p.y - 32.0) + 0.04);
         }
         sprite.color = Color::srgba(1.0, 0.90, 0.46, (1.0 - progress) * 0.82);
         if finished {
@@ -726,67 +708,42 @@ mod tests {
     #[test]
     fn melee_attack_requires_cursor_on_enemy_and_whiffs_otherwise() {
         let mut app = test_combat_app();
-        app.world_mut()
-            .spawn((Player::new(&GameLevel::Test), CombatState::default(), Transform::default()));
-        let target = app
-            .world_mut()
-            .spawn((Attackable, Transform::from_xyz(70.0, 0.0, 0.0)))
-            .id();
-        let distant = app
-            .world_mut()
-            .spawn((Attackable, Transform::from_xyz(140.0, 0.0, 0.0)))
-            .id();
+        app.world_mut().spawn((
+            Player::new(&GameLevel::Test),
+            CombatState::default(),
+            Transform::default(),
+        ));
+        let target = app.world_mut().spawn((Attackable, Transform::from_xyz(70.0, 0.0, 0.0))).id();
+        let distant =
+            app.world_mut().spawn((Attackable, Transform::from_xyz(140.0, 0.0, 0.0))).id();
 
         // Click away from enemy -> whiff (swing effect spawns, enemy unharmed!)
         app.world_mut().resource_mut::<CursorWorldPos>().0 = Some(Vec2::new(0.0, 90.0));
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Left);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
         app.update();
         assert!(app.world().get_entity(target).is_ok());
-        assert_eq!(
-            app.world_mut().query::<&AttackEffect>().iter(app.world()).count(),
-            1
-        );
+        assert_eq!(app.world_mut().query::<&AttackEffect>().iter(app.world()).count(), 1);
 
         // Point at distant out-of-range enemy -> still unharmed
         app.world_mut().resource_mut::<CursorWorldPos>().0 = Some(Vec2::new(140.0, 0.0));
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .reset_all();
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Left);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
         app.update();
         assert!(app.world().get_entity(distant).is_ok());
 
         // Point directly on in-range enemy and Left Click -> hit & despawn!
         app.world_mut().resource_mut::<CursorWorldPos>().0 = Some(Vec2::new(72.0, 4.0));
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .reset_all();
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Left);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
         app.update();
         assert!(app.world().get_entity(target).is_err());
 
         // Effects expire cleanly
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .reset_all();
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(300));
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(300));
         app.update();
-        assert_eq!(
-            app.world_mut().query::<&AttackEffect>().iter(app.world()).count(),
-            0
-        );
-        assert_eq!(
-            app.world_mut().query::<&HitSpark>().iter(app.world()).count(),
-            0
-        );
+        assert_eq!(app.world_mut().query::<&AttackEffect>().iter(app.world()).count(), 0);
+        assert_eq!(app.world_mut().query::<&HitSpark>().iter(app.world()).count(), 0);
     }
 
     #[test]
@@ -794,10 +751,7 @@ mod tests {
         let reg = ItemRegistry::load_default();
         let mut app = test_combat_app();
         let mut inv = Inventory::starter(&GameLevel::Test, &reg);
-        inv.loot_items(
-            &[ItemId::new("frostbrand"), ItemId::new("ember_claymore")],
-            &reg,
-        );
+        inv.loot_items(&[ItemId::new("frostbrand"), ItemId::new("ember_claymore")], &reg);
         let player_entity = app
             .world_mut()
             .spawn((
@@ -808,35 +762,22 @@ mod tests {
             ))
             .id();
 
-        let far_target = app
-            .world_mut()
-            .spawn((Attackable, Transform::from_xyz(115.0, 0.0, 0.0)))
-            .id();
-        let wide_target = app
-            .world_mut()
-            .spawn((Attackable, Transform::from_xyz(35.0, 90.0, 0.0)))
-            .id();
+        let far_target =
+            app.world_mut().spawn((Attackable, Transform::from_xyz(115.0, 0.0, 0.0))).id();
+        let wide_target =
+            app.world_mut().spawn((Attackable, Transform::from_xyz(35.0, 90.0, 0.0))).id();
 
         // Pointing at far_target with Frostbrand misses (out of 96px reach)
         app.world_mut().resource_mut::<CursorWorldPos>().0 = Some(Vec2::new(115.0, 0.0));
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Left);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
         app.update();
         assert!(app.world().get_entity(far_target).is_ok());
         assert!(app.world().get_entity(wide_target).is_ok());
 
         // Switching to Ember Claymore (128px reach + wide cleave) kills both!
-        app.world_mut()
-            .get_mut::<Inventory>(player_entity)
-            .unwrap()
-            .cycle_weapon(&reg);
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .reset_all();
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Left);
+        app.world_mut().get_mut::<Inventory>(player_entity).unwrap().cycle_weapon(&reg);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
         app.update();
         assert!(app.world().get_entity(far_target).is_err());
         assert!(app.world().get_entity(wide_target).is_err());
@@ -845,34 +786,23 @@ mod tests {
     #[test]
     fn training_dummy_sparks_without_despawning() {
         let mut app = test_combat_app();
-        app.world_mut()
-            .spawn((Player::new(&GameLevel::Test), CombatState::default(), Transform::default()));
+        app.world_mut().spawn((
+            Player::new(&GameLevel::Test),
+            CombatState::default(),
+            Transform::default(),
+        ));
         let dummy = app
             .world_mut()
-            .spawn((
-                Attackable,
-                TrainingDummy::default(),
-                Transform::from_xyz(-50.0, 0.0, 1.45),
-            ))
+            .spawn((Attackable, TrainingDummy::default(), Transform::from_xyz(-50.0, 0.0, 1.45)))
             .id();
 
         app.world_mut().resource_mut::<CursorWorldPos>().0 = Some(Vec2::new(-48.0, 2.0));
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Left);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
         app.update();
 
         assert!(app.world().get_entity(dummy).is_ok());
-        assert!(app
-            .world()
-            .get::<TrainingDummy>(dummy)
-            .unwrap()
-            .hit_flash
-            .is_some());
-        assert_eq!(
-            app.world_mut().query::<&HitSpark>().iter(app.world()).count(),
-            9
-        );
+        assert!(app.world().get::<TrainingDummy>(dummy).unwrap().hit_flash.is_some());
+        assert_eq!(app.world_mut().query::<&HitSpark>().iter(app.world()).count(), 9);
     }
 
     #[test]
@@ -892,48 +822,28 @@ mod tests {
             .id();
         let target = app
             .world_mut()
-            .spawn((
-                Attackable,
-                Enemy::default(),
-                Transform::from_xyz(180.0, 0.0, 1.9),
-            ))
+            .spawn((Attackable, Enemy::default(), Transform::from_xyz(180.0, 0.0, 1.9)))
             .id();
 
         // Hold Right Click to draw toward enemy
         app.world_mut().resource_mut::<CursorWorldPos>().0 = Some(Vec2::new(180.0, 0.0));
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Right);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(600));
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(600));
         app.update();
         let combat = app.world().get::<CombatState>(player).unwrap();
         assert!(combat.bow_drawing);
         assert!(combat.bow_charge >= 0.99);
 
         // Release Right Click -> spawns high-velocity charged arrow (step realistically)
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .release(MouseButton::Right);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(16));
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().release(MouseButton::Right);
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(16));
         app.update();
         assert!(!app.world().get::<CombatState>(player).unwrap().bow_drawing);
-        assert_eq!(
-            app.world_mut()
-                .query::<&PlayerProjectile>()
-                .iter(app.world())
-                .count(),
-            1
-        );
+        assert_eq!(app.world_mut().query::<&PlayerProjectile>().iter(app.world()).count(), 1);
 
         // Advance time so arrow hits enemy and deals charged damage (42 HP!)
         for _ in 0..8 {
-            app.world_mut()
-                .resource_mut::<Time>()
-                .advance_by(Duration::from_millis(60));
+            app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(60));
             app.update();
         }
         assert!(app.world().get::<Enemy>(target).unwrap().hp < 15.0);

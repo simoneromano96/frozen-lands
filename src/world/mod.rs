@@ -26,7 +26,7 @@ use crate::{
     quest::{ActiveDialog, Npc, NpcQuestMarker, QuestJournal},
     GameLevel,
 };
-use level::{EntityKind, LevelDefinition, LevelDefinitionLoader};
+use level::{EntityKind, LayerSort, LevelDefinition, LevelDefinitionLoader};
 use tileset::{TilesetDefinition, TilesetDefinitionLoader};
 
 fn item_ids(names: &[&str]) -> Vec<ItemId> {
@@ -50,20 +50,12 @@ fn spawn_level_chest(
             custom_size: Some(Vec2::splat(64.0)),
             ..Sprite::from_atlas_image(
                 image,
-                TextureAtlas {
-                    layout: props.chest_layout.clone(),
-                    index: 0,
-                },
+                TextureAtlas { layout: props.chest_layout.clone(), index: 0 },
             )
         },
         Transform::from_xyz(pos.x, pos.y, 1.5),
         YSorted { foot_offset: 24.0 },
-        Chest {
-            kind,
-            label,
-            contents,
-            opened: false,
-        },
+        Chest { kind, label, contents, opened: false },
         LevelScoped,
     ));
 }
@@ -77,15 +69,33 @@ pub(crate) struct LevelScoped;
 #[derive(Component)]
 pub(crate) struct PaintedSceneBackground;
 
+#[derive(Component)]
+struct SceneGroundLineSlice;
+
 #[derive(Component, Clone, Copy, Debug)]
 pub(crate) struct YSorted {
     pub foot_offset: f32,
 }
 
+pub(crate) const SCENE_BACKGROUND_Z: f32 = 0.0;
+pub(crate) const SCENE_OVERLAY_Z: f32 = 100.0;
+pub(crate) const SCENE_TOP_OVERLAY_Z: f32 = 110.0;
+
+/// Shared world-Y -> draw-order mapping for Y-sorted entities and painted
+/// scene layers. Higher world Y (further north) draws behind lower world Y.
+///
+/// The steep slope (0.01 per world pixel) guarantees enough z separation for
+/// an entity standing right against an occluder (walk footprint radius ~14px)
+/// to stay below the occluder even after its child clothing/hand layers add
+/// up to 0.09 local z offset.
+pub(crate) fn y_sort_z(foot_y: f32) -> f32 {
+    (50.0 - foot_y * 0.01).clamp(25.0, 75.0)
+}
+
 pub(crate) fn update_y_sorting(mut q: Query<(&mut Transform, &YSorted)>) {
     for (mut transform, y_sorted) in &mut q {
         let foot_y = transform.translation.y - y_sorted.foot_offset;
-        transform.translation.z = (2.0 + (2000.0 - foot_y) * 0.0005).clamp(1.2, 4.5);
+        transform.translation.z = y_sort_z(foot_y);
     }
 }
 
@@ -125,13 +135,7 @@ impl LevelWalkability {
                 walkable[(ty * width + tx) as usize] = is_open;
             }
         }
-        Self {
-            width,
-            height,
-            tile_w,
-            tile_h,
-            walkable,
-        }
+        Self { width, height, tile_w, tile_h, walkable }
     }
 
     pub(crate) fn world_bounds(&self) -> Vec2 {
@@ -193,20 +197,10 @@ impl PropAssets {
         asset_server: &AssetServer,
         layouts: &mut Assets<TextureAtlasLayout>,
     ) -> Self {
-        let two_col_layout = layouts.add(TextureAtlasLayout::from_grid(
-            UVec2::splat(512),
-            2,
-            1,
-            None,
-            None,
-        ));
-        let brazier_layout = layouts.add(TextureAtlasLayout::from_grid(
-            UVec2::splat(512),
-            3,
-            1,
-            None,
-            None,
-        ));
+        let two_col_layout =
+            layouts.add(TextureAtlasLayout::from_grid(UVec2::splat(512), 2, 1, None, None));
+        let brazier_layout =
+            layouts.add(TextureAtlasLayout::from_grid(UVec2::splat(512), 3, 1, None, None));
         Self {
             weapons_chest_image: asset_server.load("props/weapons_chest.png"),
             clothing_chest_image: asset_server.load("props/clothing_chest.png"),
@@ -224,20 +218,10 @@ impl PropAssets {
 
     #[cfg(test)]
     pub(super) fn placeholder(layouts: &mut Assets<TextureAtlasLayout>) -> Self {
-        let two_col_layout = layouts.add(TextureAtlasLayout::from_grid(
-            UVec2::splat(512),
-            2,
-            1,
-            None,
-            None,
-        ));
-        let brazier_layout = layouts.add(TextureAtlasLayout::from_grid(
-            UVec2::splat(512),
-            3,
-            1,
-            None,
-            None,
-        ));
+        let two_col_layout =
+            layouts.add(TextureAtlasLayout::from_grid(UVec2::splat(512), 2, 1, None, None));
+        let brazier_layout =
+            layouts.add(TextureAtlasLayout::from_grid(UVec2::splat(512), 3, 1, None, None));
         Self {
             weapons_chest_image: Handle::default(),
             clothing_chest_image: Handle::default(),
@@ -329,7 +313,51 @@ impl AssetLoader for WalkmaskLoader {
     }
 }
 
+/// Synchronously decoded PNG used by painted-scene layers so their pixel
+/// dimensions are available before spawning `Sprite::rect` slices.
+#[derive(Asset, TypePath, Debug, Clone)]
+pub(crate) struct SceneLayerAsset {
+    pub image: Image,
+}
+
+#[derive(Default, TypePath)]
+pub(crate) struct SceneLayerLoader;
+
+impl AssetLoader for SceneLayerLoader {
+    type Asset = SceneLayerAsset;
+    type Settings = ();
+    type Error = std::io::Error;
+
+    async fn load(
+        &self,
+        reader: &mut dyn Reader,
+        _settings: &(),
+        _load_context: &mut LoadContext<'_>,
+    ) -> Result<Self::Asset, Self::Error> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        let image = Image::from_buffer(
+            &bytes,
+            ImageType::Extension("png"),
+            CompressedImageFormats::NONE,
+            true,
+            ImageSampler::Default,
+            RenderAssetUsages::default(),
+        )
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        Ok(SceneLayerAsset { image })
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &["png"]
+    }
+}
+
 #[derive(Resource)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent async asset loads each need their own completion flag"
+)]
 struct PendingWorldLevel {
     definition: Handle<LevelDefinition>,
     path: String,
@@ -340,9 +368,8 @@ struct PendingWorldLevel {
     item_packs_merged: bool,
     tileset_handles: Vec<Handle<TilesetDefinition>>,
     tilesets_requested: bool,
-    scene_bg: Option<Handle<Image>>,
     scene_walkmask: Option<Handle<WalkmaskAsset>>,
-    scene_fg: Option<Handle<Image>>,
+    scene_layer_handles: Vec<Handle<SceneLayerAsset>>,
 }
 
 impl PendingWorldLevel {
@@ -362,10 +389,75 @@ impl PendingWorldLevel {
             item_packs_merged: false,
             tileset_handles: Vec::new(),
             tilesets_requested: false,
-            scene_bg: None,
             scene_walkmask: None,
-            scene_fg: None,
+            scene_layer_handles: Vec::new(),
         }
+    }
+}
+
+/// Width of one vertical source-pixel column slice used to give a painted
+/// occluder layer per-column Y-sort depth.
+const SCENE_LAYER_SLICE_PX: u32 = 32;
+
+fn sample_ground_line_y(points: &[Vec2], x: f32) -> f32 {
+    let Some(first) = points.first() else {
+        return 0.0;
+    };
+    if x <= first.x {
+        return first.y;
+    }
+    let last = points[points.len() - 1];
+    if x >= last.x {
+        return last.y;
+    }
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if x >= a.x && x <= b.x {
+            let span = b.x - a.x;
+            let t = if span.abs() <= f32::EPSILON { 0.0 } else { (x - a.x) / span };
+            return a.y.lerp(b.y, t);
+        }
+    }
+    last.y
+}
+
+fn spawn_ground_line_layer(
+    commands: &mut Commands,
+    image: Handle<Image>,
+    image_size: UVec2,
+    definition: &LevelDefinition,
+    world_size: [f32; 2],
+    ground_line: &[[f32; 2]],
+) {
+    let mut points: Vec<Vec2> =
+        ground_line.iter().map(|point| definition.point_to_world(point[0], point[1])).collect();
+    points.sort_by(|a, b| a.x.total_cmp(&b.x));
+    if points.is_empty() {
+        return;
+    }
+
+    let img_w = image_size.x.max(1);
+    let img_h = image_size.y.max(1);
+    let (world_w, world_h) = (world_size[0], world_size[1]);
+    let mut x_px = 0;
+    while x_px < img_w {
+        let x_px_end = (x_px + SCENE_LAYER_SLICE_PX).min(img_w);
+        let x0 = -world_w * 0.5 + world_w * x_px as f32 / img_w as f32;
+        let x1 = -world_w * 0.5 + world_w * x_px_end as f32 / img_w as f32;
+        let center_x = (x0 + x1) * 0.5;
+        let ground_y = sample_ground_line_y(&points, center_x);
+        commands.spawn((
+            Sprite {
+                image: image.clone(),
+                rect: Some(Rect::new(x_px as f32, 0.0, x_px_end as f32, img_h as f32)),
+                custom_size: Some(Vec2::new(x1 - x0, world_h)),
+                ..default()
+            },
+            Transform::from_xyz(center_x, 0.0, y_sort_z(ground_y)),
+            SceneGroundLineSlice,
+            LevelScoped,
+        ));
+        x_px = x_px_end;
     }
 }
 
@@ -393,7 +485,7 @@ fn setup(
                 None,
                 true,
             ));
-        }
+        },
         GameLevel::Test => {
             let props = PropAssets::load(&asset_server, &mut layouts);
             test_level::prepare_level(
@@ -404,7 +496,7 @@ fn setup(
                 &props,
                 &registry,
             );
-        }
+        },
     }
 }
 
@@ -416,6 +508,8 @@ fn setup_loaded_world(
     tileset_assets: Res<Assets<TilesetDefinition>>,
     catalog_assets: Res<Assets<ItemCatalog>>,
     walkmask_assets: Res<Assets<WalkmaskAsset>>,
+    scene_layer_assets: Res<Assets<SceneLayerAsset>>,
+    mut images: ResMut<Assets<Image>>,
     mut registry: ResMut<ItemRegistry>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     mut quest_journal: Option<ResMut<QuestJournal>>,
@@ -438,11 +532,8 @@ fn setup_loaded_world(
     // Stage 1: preload and merge all declared .items.ron item packs before spawning
     if !pending.item_packs_requested {
         pending.item_packs_requested = true;
-        pending.item_pack_handles = definition
-            .item_packs
-            .iter()
-            .map(|p| asset_server.load(p.clone()))
-            .collect();
+        pending.item_pack_handles =
+            definition.item_packs.iter().map(|p| asset_server.load(p.clone())).collect();
         if !pending.item_pack_handles.is_empty() {
             return;
         }
@@ -453,22 +544,16 @@ fn setup_loaded_world(
                 Some(catalog) => registry.merge_catalog(catalog),
                 None => {
                     if let LoadState::Failed(error) = asset_server.load_state(handle.id()) {
-                        error!(
-                            "Failed to preload item pack for level '{}': {error}",
-                            pending.path
-                        );
+                        error!("Failed to preload item pack for level '{}': {error}", pending.path);
                         commands.remove_resource::<PendingWorldLevel>();
                     }
                     return;
-                }
+                },
             }
         }
         pending.item_packs_merged = true;
         if let Err(error) = definition.validate_against_catalog(&registry) {
-            error!(
-                "Level '{}' failed item validation: {error}",
-                pending.path
-            );
+            error!("Level '{}' failed item validation: {error}", pending.path);
             commands.remove_resource::<PendingWorldLevel>();
             return;
         }
@@ -479,63 +564,90 @@ fn setup_loaded_world(
     let mut loaded_tilesets = HashMap::new();
 
     if let Some(scene) = &definition.scene {
-        // Option B: Painted background PNG + CPU-decoded pixel walkability mask
+        // Option B: Painted layers + CPU-decoded pixel walkability mask
+        let resolved_layers = scene.resolved_layers();
         if pending.scene_walkmask.is_none() {
-            pending.scene_bg = Some(asset_server.load(scene.background.clone()));
             pending.scene_walkmask = Some(asset_server.load(scene.walkmask.clone()));
-            pending.scene_fg = scene
-                .foreground
-                .as_ref()
-                .map(|p| asset_server.load(p.clone()));
+            pending.scene_layer_handles =
+                resolved_layers.iter().map(|(path, _)| asset_server.load(path.clone())).collect();
             return;
         }
         let walk_handle = pending.scene_walkmask.as_ref().unwrap();
         let Some(walk_asset) = walkmask_assets.get(walk_handle) else {
             if let LoadState::Failed(error) = asset_server.load_state(walk_handle.id()) {
-                error!(
-                    "Failed to load walkmask for level '{}': {error}",
-                    pending.path
-                );
+                error!("Failed to load walkmask for level '{}': {error}", pending.path);
                 commands.remove_resource::<PendingWorldLevel>();
             }
             return;
         };
+        for handle in &pending.scene_layer_handles {
+            if scene_layer_assets.get(handle).is_none() {
+                if let LoadState::Failed(error) = asset_server.load_state(handle.id()) {
+                    error!("Failed to load scene layer for level '{}': {error}", pending.path);
+                    commands.remove_resource::<PendingWorldLevel>();
+                }
+                return;
+            }
+        }
         let walk_img = &walk_asset.image;
         let walkability = LevelWalkability::from_walkmask_image(walk_img, scene.world_size);
         commands.insert_resource(walkability);
 
-        let bg_handle = pending.scene_bg.as_ref().unwrap().clone();
-        commands.spawn((
-            PaintedSceneBackground,
-            Sprite {
-                custom_size: Some(Vec2::from_array(scene.world_size)),
-                ..Sprite::from_image(bg_handle.clone())
-            },
-            Transform::from_xyz(0.0, 0.0, 0.0),
-            LevelScoped,
-        ));
-        scene_images.push(bg_handle);
+        for (index, (_, sort)) in resolved_layers.iter().enumerate() {
+            let Some(layer_asset) = pending
+                .scene_layer_handles
+                .get(index)
+                .and_then(|handle| scene_layer_assets.get(handle))
+            else {
+                continue;
+            };
+            let image_size = layer_asset.image.size();
+            let image_handle = images.add(layer_asset.image.clone());
+            scene_images.push(image_handle.clone());
+            match sort {
+                LayerSort::Background => {
+                    commands.spawn((
+                        PaintedSceneBackground,
+                        Sprite {
+                            custom_size: Some(Vec2::from_array(scene.world_size)),
+                            ..Sprite::from_image(image_handle)
+                        },
+                        Transform::from_xyz(0.0, 0.0, SCENE_BACKGROUND_Z),
+                        LevelScoped,
+                    ));
+                },
+                LayerSort::Overlay => {
+                    commands.spawn((
+                        Sprite {
+                            custom_size: Some(Vec2::from_array(scene.world_size)),
+                            ..Sprite::from_image(image_handle)
+                        },
+                        Transform::from_xyz(0.0, 0.0, SCENE_OVERLAY_Z),
+                        LevelScoped,
+                    ));
+                },
+                LayerSort::GroundLine(points) => {
+                    spawn_ground_line_layer(
+                        &mut commands,
+                        image_handle,
+                        image_size,
+                        definition,
+                        scene.world_size,
+                        points,
+                    );
+                },
+            }
+        }
         active_walkmask = Some(walk_handle.clone());
 
-        if let Some(fg_handle) = pending.scene_fg.as_ref().cloned() {
-            commands.spawn((
-                Sprite {
-                    custom_size: Some(Vec2::from_array(scene.world_size)),
-                    ..Sprite::from_image(fg_handle.clone())
-                },
-                Transform::from_xyz(0.0, 0.0, 8.0),
-                LevelScoped,
-            ));
-            scene_images.push(fg_handle);
-        }
-
         info!(
-            "Loaded painted level '{}' ({}) size={:?} mask={}x{} with {} NPC(s), {} quest(s), {} connection(s)",
+            "Loaded painted level '{}' ({}) size={:?} mask={}x{} layers={} with {} NPC(s), {} quest(s), {} connection(s)",
             definition.title,
             pending.path,
             scene.world_size,
             walk_img.width(),
             walk_img.height(),
+            resolved_layers.len(),
             definition.npcs.len(),
             definition.quests.len(),
             definition.connections.len()
@@ -544,11 +656,8 @@ fn setup_loaded_world(
         // Legacy tilemap path: preload all declared .tileset.ron manifests before spawning
         if !pending.tilesets_requested {
             pending.tilesets_requested = true;
-            pending.tileset_handles = definition
-                .tilesets
-                .iter()
-                .map(|p| asset_server.load(p.clone()))
-                .collect();
+            pending.tileset_handles =
+                definition.tilesets.iter().map(|p| asset_server.load(p.clone())).collect();
             if !pending.tileset_handles.is_empty() {
                 return;
             }
@@ -559,17 +668,14 @@ fn setup_loaded_world(
                 Some(ts) => {
                     let _ = asset_server.load::<Image>(&ts.texture);
                     loaded_tilesets.insert(ts.id.clone(), ts);
-                }
+                },
                 None => {
                     if let LoadState::Failed(error) = asset_server.load_state(handle.id()) {
-                        error!(
-                            "Failed to preload tileset for level '{}': {error}",
-                            pending.path
-                        );
+                        error!("Failed to preload tileset for level '{}': {error}", pending.path);
                         commands.remove_resource::<PendingWorldLevel>();
                     }
                     return;
-                }
+                },
             }
         }
 
@@ -594,28 +700,19 @@ fn setup_loaded_world(
     }
 
     if let Some(zone) = &mut frost_zone {
-        zone.exterior = definition
-            .metadata
-            .get("interior")
-            .is_none_or(|v| v != "true");
+        zone.exterior = definition.metadata.get("interior").is_none_or(|v| v != "true");
     }
 
     // Spawn warm window clear-zone markers on the exterior Hearthstead Crossing longhouse
     if definition.scene.is_some()
-        && definition
-            .metadata
-            .get("interior")
-            .is_none_or(|v| v != "true")
+        && definition.metadata.get("interior").is_none_or(|v| v != "true")
         && definition.title == "Hearthstead Crossing"
     {
         for (wx, wy) in [(320.0, 520.0), (495.0, 525.0), (630.0, 495.0)] {
             let wp = definition.point_to_world(wx, wy);
             commands.spawn((
                 Transform::from_xyz(wp.x, wp.y, 1.0),
-                WarmLightSource {
-                    radius: 140.0,
-                    strength: 0.72,
-                },
+                WarmLightSource { radius: 140.0, strength: 0.72 },
                 LevelScoped,
             ));
         }
@@ -645,9 +742,7 @@ fn setup_loaded_world(
         .iter()
         .any(|entity| matches!(entity.kind, EntityKind::Wolf))
         .then(|| enemy::wolf_layout(&mut layouts));
-    let wolf_texture = wolf_layout
-        .as_ref()
-        .map(|_| asset_server.load(enemy::WOLF_TEXTURE_PATH));
+    let wolf_texture = wolf_layout.as_ref().map(|_| asset_server.load(enemy::WOLF_TEXTURE_PATH));
     let props = definition
         .entities
         .iter()
@@ -664,7 +759,7 @@ fn setup_loaded_world(
                 if let (Some(texture), Some(layout)) = (&wolf_texture, &wolf_layout) {
                     enemy::spawn_wolf(&mut commands, texture.clone(), layout.clone(), pos.x, pos.y);
                 }
-            }
+            },
             EntityKind::CampsiteChest
             | EntityKind::HallArmoryChest
             | EntityKind::HallWardrobeChest
@@ -694,11 +789,7 @@ fn setup_loaded_world(
                         EntityKind::HallWardrobeChest => (
                             ChestKind::Clothing,
                             "Hall Wardrobe Chest",
-                            item_ids(&[
-                                "chainmail_hauberk",
-                                "wolfpelt_hood",
-                                "ironshod_boots",
-                            ]),
+                            item_ids(&["chainmail_hauberk", "wolfpelt_hood", "ironshod_boots"]),
                         ),
                         EntityKind::WeaponsChest => (
                             ChestKind::Weapons,
@@ -722,14 +813,11 @@ fn setup_loaded_world(
                         ),
                         _ => unreachable!(),
                     };
-                    let label = entity
-                        .label
-                        .clone()
-                        .unwrap_or_else(|| default_label.to_string());
+                    let label = entity.label.clone().unwrap_or_else(|| default_label.to_string());
                     let contents = entity.items.clone().unwrap_or(default_contents);
                     spawn_level_chest(&mut commands, props, pos, kind, label, contents);
                 }
-            }
+            },
             EntityKind::WeaponRack => {
                 if let Some(props) = &props {
                     commands.spawn((
@@ -742,7 +830,7 @@ fn setup_loaded_world(
                         LevelScoped,
                     ));
                 }
-            }
+            },
             EntityKind::OutfitStand => {
                 if let Some(props) = &props {
                     commands.spawn((
@@ -755,7 +843,7 @@ fn setup_loaded_world(
                         LevelScoped,
                     ));
                 }
-            }
+            },
             EntityKind::TrainingDummy => {
                 if let Some(props) = &props {
                     commands.spawn((
@@ -770,7 +858,7 @@ fn setup_loaded_world(
                         LevelScoped,
                     ));
                 }
-            }
+            },
             EntityKind::Brazier => {
                 if let Some(props) = &props {
                     commands.spawn((
@@ -778,10 +866,7 @@ fn setup_loaded_world(
                             custom_size: Some(Vec2::splat(64.0)),
                             ..Sprite::from_atlas_image(
                                 props.brazier_image.clone(),
-                                TextureAtlas {
-                                    layout: props.brazier_layout.clone(),
-                                    index: 0,
-                                },
+                                TextureAtlas { layout: props.brazier_layout.clone(), index: 0 },
                             )
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.45),
@@ -790,14 +875,11 @@ fn setup_loaded_world(
                             timer: Timer::from_seconds(0.14, TimerMode::Repeating),
                             frames: 3,
                         },
-                        WarmLightSource {
-                            radius: 230.0,
-                            strength: 1.0,
-                        },
+                        WarmLightSource { radius: 230.0, strength: 1.0 },
                         LevelScoped,
                     ));
                 }
-            }
+            },
             EntityKind::Crate => {
                 if let Some(props) = &props {
                     commands.spawn((
@@ -805,10 +887,7 @@ fn setup_loaded_world(
                             custom_size: Some(Vec2::splat(64.0)),
                             ..Sprite::from_atlas_image(
                                 props.crates_barrels.clone(),
-                                TextureAtlas {
-                                    layout: props.two_col_layout.clone(),
-                                    index: 0,
-                                },
+                                TextureAtlas { layout: props.two_col_layout.clone(), index: 0 },
                             )
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.4),
@@ -816,7 +895,7 @@ fn setup_loaded_world(
                         LevelScoped,
                     ));
                 }
-            }
+            },
             EntityKind::Barrel => {
                 if let Some(props) = &props {
                     commands.spawn((
@@ -824,10 +903,7 @@ fn setup_loaded_world(
                             custom_size: Some(Vec2::splat(64.0)),
                             ..Sprite::from_atlas_image(
                                 props.crates_barrels.clone(),
-                                TextureAtlas {
-                                    layout: props.two_col_layout.clone(),
-                                    index: 1,
-                                },
+                                TextureAtlas { layout: props.two_col_layout.clone(), index: 1 },
                             )
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.4),
@@ -835,7 +911,7 @@ fn setup_loaded_world(
                         LevelScoped,
                     ));
                 }
-            }
+            },
             EntityKind::IceCrystal => {
                 if let Some(props) = &props {
                     commands.spawn((
@@ -843,10 +919,7 @@ fn setup_loaded_world(
                             custom_size: Some(Vec2::splat(64.0)),
                             ..Sprite::from_atlas_image(
                                 props.ice_crystals.clone(),
-                                TextureAtlas {
-                                    layout: props.two_col_layout.clone(),
-                                    index: 0,
-                                },
+                                TextureAtlas { layout: props.two_col_layout.clone(), index: 0 },
                             )
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.35),
@@ -854,7 +927,7 @@ fn setup_loaded_world(
                         LevelScoped,
                     ));
                 }
-            }
+            },
             EntityKind::IceCrystalAlt => {
                 if let Some(props) = &props {
                     commands.spawn((
@@ -862,10 +935,7 @@ fn setup_loaded_world(
                             custom_size: Some(Vec2::splat(64.0)),
                             ..Sprite::from_atlas_image(
                                 props.ice_crystals.clone(),
-                                TextureAtlas {
-                                    layout: props.two_col_layout.clone(),
-                                    index: 1,
-                                },
+                                TextureAtlas { layout: props.two_col_layout.clone(), index: 1 },
                             )
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.35),
@@ -873,7 +943,7 @@ fn setup_loaded_world(
                         LevelScoped,
                     ));
                 }
-            }
+            },
         }
     }
 
@@ -900,10 +970,7 @@ fn setup_loaded_world(
             .id();
 
         if npc_def.id == "elder_astrid" {
-            commands.entity(npc_entity).insert(WarmLightSource {
-                radius: 155.0,
-                strength: 0.78,
-            });
+            commands.entity(npc_entity).insert(WarmLightSource { radius: 155.0, strength: 0.78 });
         }
 
         commands.spawn((
@@ -939,10 +1006,8 @@ fn setup_loaded_world(
         journal.on_level_visited(&pending.path);
     }
 
-    let final_spawn = pending
-        .override_spawn
-        .map(|[sx, sy]| definition.point_to_world(sx, sy))
-        .or(spawn_pos);
+    let final_spawn =
+        pending.override_spawn.map(|[sx, sy]| definition.point_to_world(sx, sy)).or(spawn_pos);
     if let Some(pos) = final_spawn {
         if let Ok((mut transform, inventory)) = player.single_mut() {
             transform.translation.x = pos.x;
@@ -1047,6 +1112,8 @@ impl Plugin for WorldPlugin {
             .register_asset_loader(ItemCatalogLoader)
             .init_asset::<WalkmaskAsset>()
             .register_asset_loader(WalkmaskLoader)
+            .init_asset::<SceneLayerAsset>()
+            .register_asset_loader(SceneLayerLoader)
             .add_plugins(TilemapPlugin)
             .add_systems(Startup, setup)
             .add_systems(
@@ -1084,6 +1151,8 @@ mod tests {
             .register_asset_loader(ItemCatalogLoader)
             .init_asset::<WalkmaskAsset>()
             .register_asset_loader(WalkmaskLoader)
+            .init_asset::<SceneLayerAsset>()
+            .register_asset_loader(SceneLayerLoader)
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ItemRegistry>()
             .init_resource::<QuestJournal>()
@@ -1095,10 +1164,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Player::new(&GameLevel::Ron("levels/intro.ron".into())),
-                crate::inventory::Inventory::starter(
-                    &GameLevel::Ron("levels/intro.ron".into()),
-                    &registry,
-                ),
+                Inventory::starter(&GameLevel::Ron("levels/intro.ron".into()), &registry),
                 Transform::default(),
             ))
             .id();
@@ -1131,15 +1197,17 @@ mod tests {
         let p_pos = world.get::<Transform>(player).unwrap().translation.truncate();
         assert!(walkability.is_footprint_walkable(p_pos), "player spawn blocked: {p_pos}");
 
-        let mut wolves = world.query::<(&enemy::Enemy, &Transform)>();
-        let wolf_positions: Vec<_> = wolves.iter(world).map(|(_, t)| t.translation.truncate()).collect();
+        let mut wolves = world.query::<(&Enemy, &Transform)>();
+        let wolf_positions: Vec<_> =
+            wolves.iter(world).map(|(_, t)| t.translation.truncate()).collect();
         assert_eq!(wolf_positions.len(), 2);
         for wp in wolf_positions {
             assert!(walkability.is_footprint_walkable(wp), "wolf spawn blocked: {wp}");
         }
 
         let mut npcs = world.query::<(&Npc, &Transform)>();
-        let npc_positions: Vec<_> = npcs.iter(world).map(|(_, t)| t.translation.truncate()).collect();
+        let npc_positions: Vec<_> =
+            npcs.iter(world).map(|(_, t)| t.translation.truncate()).collect();
         assert_eq!(npc_positions.len(), 2);
         for np in npc_positions {
             assert!(walkability.is_footprint_walkable(np), "npc spawn blocked: {np}");
@@ -1153,15 +1221,49 @@ mod tests {
         assert!(!walkability.is_world_walkable(river_world), "river should be blocked");
         assert_eq!(world.resource::<QuestJournal>().order.len(), 2);
 
+        // Bridge rail layers are sliced and interleave with Y-sorted entities.
+        let mut slice_q = world.query::<(&SceneGroundLineSlice, &Transform, &Sprite)>();
+        let slices: Vec<(f32, f32, f32)> = slice_q
+            .iter(world)
+            .filter_map(|(_, transform, sprite)| {
+                let half_width = sprite.custom_size?.x * 0.5;
+                Some((
+                    transform.translation.x - half_width,
+                    transform.translation.x + half_width,
+                    transform.translation.z,
+                ))
+            })
+            .collect();
+        assert!(slices.len() >= 40, "expected bridge rail slices, got {}", slices.len());
+        let layer_z_range_at = |x: f32| -> (f32, f32) {
+            let mut zs: Vec<f32> = slices
+                .iter()
+                .filter(|(x0, x1, _)| x >= *x0 && x <= *x1)
+                .map(|(_, _, z)| *z)
+                .collect();
+            zs.sort_by(f32::total_cmp);
+            (zs[0], *zs.last().unwrap())
+        };
+        // Standing on the bridge deck (level coords ~1266.7, 950.0): behind the
+        // near rail, in front of the far rail.
+        let deck_player_z = y_sort_z(720.0 - 950.0);
+        let (far_z, near_z) = layer_z_range_at(1266.7 - 960.0);
+        assert!(
+            far_z < deck_player_z && deck_player_z < near_z,
+            "deck player z={deck_player_z} should sit between far={far_z} and near={near_z}"
+        );
+        // Standing on the east bank (level coords ~1500.0, 983.3): in front of the near rail.
+        let bank_player_z = y_sort_z(720.0 - 983.3);
+        let (_, bank_near_z) = layer_z_range_at(1500.0 - 960.0);
+        assert!(
+            bank_player_z > bank_near_z,
+            "bank player z={bank_player_z} should be in front of near rail z={bank_near_z}"
+        );
+
         // Move Cassian to the longhouse doorway, finish cooldown, and enter!
         world.get_mut::<Transform>(player).unwrap().translation = portal_pos.extend(2.0);
-        world
-            .resource_mut::<PortalCooldown>()
-            .0
-            .tick(Duration::from_secs(1));
-        world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyE);
+        world.resource_mut::<PortalCooldown>().0.tick(Duration::from_secs(1));
+        world.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyE);
         app.update();
         assert!(app.world().get_resource::<ActiveWorldLevel>().is_none());
         assert!(app.world().get_resource::<PendingWorldLevel>().is_some());
@@ -1188,6 +1290,8 @@ mod tests {
         assert!(world.get_resource::<ActiveWorldLevel>().is_some());
         let mut bg_q = world.query::<&PaintedSceneBackground>();
         assert_eq!(bg_q.iter(world).count(), 1);
+        let mut slice_q = world.query::<&SceneGroundLineSlice>();
+        assert_eq!(slice_q.iter(world).count(), 0, "old scene layers must despawn");
         let int_walk = world.resource::<LevelWalkability>().clone();
         assert_eq!(int_walk.world_bounds(), Vec2::new(1536.0, 1152.0));
         let mut npcs = world.query::<(&Npc, &Transform)>();
@@ -1196,10 +1300,11 @@ mod tests {
         for np in int_npcs {
             assert!(int_walk.is_footprint_walkable(np), "interior npc blocked: {np}");
         }
-        let mut wolves = world.query::<&enemy::Enemy>();
+        let mut wolves = world.query::<&Enemy>();
         assert_eq!(wolves.iter(world).count(), 0);
         let mut chests = world.query::<(&Chest, &Transform)>();
-        let int_chests: Vec<_> = chests.iter(world).map(|(_, t)| t.translation.truncate()).collect();
+        let int_chests: Vec<_> =
+            chests.iter(world).map(|(_, t)| t.translation.truncate()).collect();
         assert_eq!(int_chests.len(), 2);
         for cp in int_chests {
             assert!(int_walk.is_footprint_walkable(cp), "interior chest blocked: {cp}");
@@ -1227,7 +1332,7 @@ mod tests {
             TextureDimension::D2,
             data,
             TextureFormat::Rgba8UnormSrgb,
-            Default::default(),
+            RenderAssetUsages::default(),
         );
         let map = LevelWalkability::from_walkmask_image(&img, [400.0, 400.0]);
         assert_eq!(map.world_bounds(), Vec2::new(400.0, 400.0));
@@ -1240,6 +1345,16 @@ mod tests {
         assert!(!map.is_footprint_walkable(Vec2::new(0.0, 4.0)));
         // Out of bounds is blocked
         assert!(!map.is_world_walkable(Vec2::new(250.0, 120.0)));
+    }
+
+    #[test]
+    fn ground_line_samples_interpolate_and_clamp() {
+        let points = [Vec2::new(-100.0, 50.0), Vec2::new(0.0, 0.0), Vec2::new(100.0, -50.0)];
+        assert_eq!(sample_ground_line_y(&points, -200.0), 50.0);
+        assert_eq!(sample_ground_line_y(&points, 0.0), 0.0);
+        assert_eq!(sample_ground_line_y(&points, 50.0), -25.0);
+        assert_eq!(sample_ground_line_y(&points, 200.0), -50.0);
+        assert!(y_sort_z(100.0) < y_sort_z(-100.0));
     }
 
     #[test]

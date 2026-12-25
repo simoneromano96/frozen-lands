@@ -16,7 +16,7 @@ pub const MAX_WARM_SPOTS: usize = 8;
 
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct FrostUniforms {
-    /// x = time, y = intensity (0..=1), z = aspect (w/h), w = warm_count
+    /// x = time, y = intensity (0..=1), z = aspect (w/h), w = `warm_count`
     pub params: Vec4,
     /// xy = screen UV (0..1), z = radius (aspect-corrected UV), w = melt strength (0..1)
     pub warm_spots: [Vec4; MAX_WARM_SPOTS],
@@ -54,10 +54,7 @@ pub(crate) struct FrostZoneState {
 
 impl Default for FrostZoneState {
     fn default() -> Self {
-        Self {
-            exterior: true,
-            intensity: 1.0,
-        }
+        Self { exterior: true, intensity: 1.0 }
     }
 }
 
@@ -133,12 +130,16 @@ fn update_frost_overlay(
     warm_sources: Query<(&GlobalTransform, &WarmLightSource)>,
     players: Query<(&GlobalTransform, Option<&Inventory>), With<Player>>,
     projectiles: Query<(&GlobalTransform, &PlayerProjectile)>,
-    mut quads: Query<(&mut Transform, &MeshMaterial2d<FrostOverlayMaterial>), With<FrostOverlayQuad>>,
+    mut quads: Query<
+        (&mut Transform, &MeshMaterial2d<FrostOverlayMaterial>),
+        With<FrostOverlayQuad>,
+    >,
     mut materials: ResMut<Assets<FrostOverlayMaterial>>,
 ) {
     zone.step_toward_target(time.delta_secs());
 
-    let (Ok(window), Ok((camera, cam_tf, projection))) = (windows.single(), cameras.single()) else {
+    let (Ok(window), Ok((camera, cam_tf, projection))) = (windows.single(), cameras.single())
+    else {
         return;
     };
     let scale = projection
@@ -175,16 +176,13 @@ fn update_frost_overlay(
     // 2. Player carrying a warm lantern or Hearthfire Claymore
     if count < MAX_WARM_SPOTS {
         if let Ok((p_tf, Some(inv))) = players.single() {
-            let carries_lantern = inv.equipped_hands.off_hand.as_ref()
-                == Some(&ItemId::new("frost_lantern"));
-            let carries_claymore = inv.equipped_hands.main_hand.as_ref()
-                == Some(&ItemId::new("ember_claymore"));
+            let carries_lantern =
+                inv.equipped_hands.off_hand.as_ref() == Some(&ItemId::new("frost_lantern"));
+            let carries_claymore =
+                inv.equipped_hands.main_hand.as_ref() == Some(&ItemId::new("ember_claymore"));
             if carries_lantern || carries_claymore {
-                let (radius, strength) = if carries_lantern {
-                    (210.0, 0.90)
-                } else {
-                    (175.0, 0.72)
-                };
+                let (radius, strength) =
+                    if carries_lantern { (210.0, 0.90) } else { (175.0, 0.72) };
                 if let Some(packed) = pack_warm_spot(
                     camera,
                     cam_tf,
@@ -206,14 +204,9 @@ fn update_frost_overlay(
             break;
         }
         if proj.kind == ProjectileKind::HearthSpark {
-            if let Some(packed) = pack_warm_spot(
-                camera,
-                cam_tf,
-                tf.translation().truncate(),
-                125.0,
-                0.70,
-                view_h,
-            ) {
+            if let Some(packed) =
+                pack_warm_spot(camera, cam_tf, tf.translation().truncate(), 125.0, 0.70, view_h)
+            {
                 spots[count] = packed;
                 count += 1;
             }
@@ -240,10 +233,7 @@ impl Plugin for FrostShaderPlugin {
         app.add_plugins(Material2dPlugin::<FrostOverlayMaterial>::default())
             .init_resource::<FrostZoneState>()
             .add_systems(PostStartup, spawn_frost_overlay)
-            .add_systems(
-                Update,
-                update_frost_overlay.after(crate::player::move_player),
-            );
+            .add_systems(Update, update_frost_overlay.after(crate::player::move_player));
     }
 }
 

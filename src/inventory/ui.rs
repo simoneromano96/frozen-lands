@@ -101,15 +101,12 @@ fn spawn_slot_box(
                         EquipSlotId::Clothing(s) => inv.equipped_clothing.get(s),
                         EquipSlotId::Hand(HandSlot::MainHand) => {
                             inv.equipped_hands.main_hand.clone()
-                        }
-                        EquipSlotId::Hand(HandSlot::OffHand) => inv
-                            .equipped_hands
-                            .off_hand
-                            .clone()
-                            .or_else(|| {
-                                inv.equipped_hands
-                                    .is_off_hand_occupied_by_two_handed(&registry)
-                            }),
+                        },
+                        EquipSlotId::Hand(HandSlot::OffHand) => {
+                            inv.equipped_hands.off_hand.clone().or_else(|| {
+                                inv.equipped_hands.is_off_hand_occupied_by_two_handed(&registry)
+                            })
+                        },
                     };
                     if item.is_some() {
                         state.hovered_item = item;
@@ -117,11 +114,9 @@ fn spawn_slot_box(
                 }
             },
         )
-        .observe(
-            move |_: On<PointerOut>, mut state: ResMut<InventoryUiState>| {
-                state.hovered_item = None;
-            },
-        )
+        .observe(move |_: On<PointerOut>, mut state: ResMut<InventoryUiState>| {
+            state.hovered_item = None;
+        })
         .observe(
             move |_: On<PointerClick>,
                   mut players: Query<&mut Inventory, With<Player>>,
@@ -134,10 +129,7 @@ fn spawn_slot_box(
                     };
                     if let Some(removed) = removed {
                         state.hovered_item = None;
-                        state.show_notification(format!(
-                            "Unequipped {}",
-                            registry.name(&removed)
-                        ));
+                        state.show_notification(format!("Unequipped {}", registry.name(&removed)));
                     }
                 }
             },
@@ -146,12 +138,7 @@ fn spawn_slot_box(
             box_node.spawn((
                 SlotIcon(slot_id),
                 ImageNode::default(),
-                Node {
-                    width: px(32),
-                    height: px(32),
-                    flex_shrink: 0.0,
-                    ..default()
-                },
+                Node { width: px(32), height: px(32), flex_shrink: 0.0, ..default() },
                 Visibility::Hidden,
             ));
             box_node
@@ -256,7 +243,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
         ))
         .with_children(|hdr| {
             hdr.spawn((
-                Text::new("CASSIAN — INVENTORY & EQUIPMENT"),
+                Text::new("CASSIAN - INVENTORY & EQUIPMENT"),
                 TextFont::from_font_size(19.0),
                 TextColor(Color::srgb(0.96, 0.89, 0.68)),
             ));
@@ -535,21 +522,12 @@ pub(super) fn setup_ui(mut commands: Commands) {
                     PreviewCardIcon,
                     Pickable::IGNORE,
                     ImageNode::default(),
-                    Node {
-                        width: px(48),
-                        height: px(48),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
+                    Node { width: px(48), height: px(48), flex_shrink: 0.0, ..default() },
                     Visibility::Hidden,
                 ));
                 hdr.spawn((
                     Pickable::IGNORE,
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(2),
-                        ..default()
-                    },
+                    Node { flex_direction: FlexDirection::Column, row_gap: px(2), ..default() },
                 ))
                 .with_children(|titles| {
                     titles.spawn((
@@ -578,11 +556,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
             card.spawn((
                 PreviewDiffContainer,
                 Pickable::IGNORE,
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(2),
-                    ..default()
-                },
+                Node { flex_direction: FlexDirection::Column, row_gap: px(2), ..default() },
             ));
         });
 }
@@ -625,24 +599,14 @@ pub(super) fn update_hud_and_prompt(
         return;
     };
 
-    let main_name = inventory
-        .equipped_hands
-        .main_hand
-        .as_ref()
-        .map_or("Unarmed", |id| registry.short_name(id));
-    let off_name = if inventory
-        .equipped_hands
-        .is_off_hand_occupied_by_two_handed(&registry)
-        .is_some()
-    {
-        "(2H)"
-    } else {
-        inventory
-            .equipped_hands
-            .off_hand
-            .as_ref()
-            .map_or("Empty", |id| registry.short_name(id))
-    };
+    let main_name =
+        inventory.equipped_hands.main_hand.as_ref().map_or("Unarmed", |id| registry.short_name(id));
+    let off_name =
+        if inventory.equipped_hands.is_off_hand_occupied_by_two_handed(&registry).is_some() {
+            "(2H)"
+        } else {
+            inventory.equipped_hands.off_hand.as_ref().map_or("Empty", |id| registry.short_name(id))
+        };
     let hud_label = format!(
         "Main: {main_name}  |  Off: {off_name}\nArmor: {:.1}  Warmth: {}  Bag: {}\n[LMB] Attack (Point)  [RMB] Parry / Bow  [1-0] Abilities\n[E] Interact  [I/Tab] Inventory  [Q] Swap Weapon",
         inventory.total_armor(&registry),
@@ -688,11 +652,7 @@ pub(super) fn update_hud_and_prompt(
     }
 
     for mut vis in &mut modal_vis {
-        *vis = if ui_state.open {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
+        *vis = if ui_state.open { Visibility::Visible } else { Visibility::Hidden };
     }
 }
 
@@ -714,27 +674,15 @@ pub(super) fn update_paper_doll(
     >,
     mut preview_clothing: Query<
         (&HeroPreviewClothing, &mut ImageNode, &mut Visibility),
-        (
-            Without<HeroPreviewBase>,
-            Without<HeroPreviewHand>,
-            Without<SlotIcon>,
-        ),
+        (Without<HeroPreviewBase>, Without<HeroPreviewHand>, Without<SlotIcon>),
     >,
     mut preview_hands: Query<
         (&HeroPreviewHand, &mut ImageNode, &mut Visibility),
-        (
-            Without<HeroPreviewBase>,
-            Without<HeroPreviewClothing>,
-            Without<SlotIcon>,
-        ),
+        (Without<HeroPreviewBase>, Without<HeroPreviewClothing>, Without<SlotIcon>),
     >,
     mut slot_icons: Query<
         (&SlotIcon, &mut ImageNode, &mut Visibility),
-        (
-            Without<HeroPreviewBase>,
-            Without<HeroPreviewClothing>,
-            Without<HeroPreviewHand>,
-        ),
+        (Without<HeroPreviewBase>, Without<HeroPreviewClothing>, Without<HeroPreviewHand>),
     >,
     mut slot_texts: Query<(&SlotValueText, &mut Text), Without<PaperDollStatsText>>,
     mut last_doll_dirty: Local<bool>,
@@ -765,17 +713,14 @@ pub(super) fn update_paper_doll(
         inventory.total_warmth(&registry)
     );
     for mut text in &mut doll_stats_text {
-        text.0 = doll_stats.clone();
+        text.0.clone_from(&doll_stats);
     }
 
     if let Some(visuals) = &hero_visuals {
         for mut img in &mut preview_base {
             *img = ImageNode::from_atlas_image(
                 visuals.base_sheet.clone(),
-                TextureAtlas {
-                    layout: visuals.atlas_layout.clone(),
-                    index: 0,
-                },
+                TextureAtlas { layout: visuals.atlas_layout.clone(), index: 0 },
             );
         }
         for (layer, mut img, mut vis) in &mut preview_clothing {
@@ -784,14 +729,11 @@ pub(super) fn update_paper_doll(
                     if let Some(sheet) = visuals.clothing_sheets.get(&item) {
                         *img = ImageNode::from_atlas_image(
                             sheet.clone(),
-                            TextureAtlas {
-                                layout: visuals.atlas_layout.clone(),
-                                index: 0,
-                            },
+                            TextureAtlas { layout: visuals.atlas_layout.clone(), index: 0 },
                         );
                     }
                     *vis = Visibility::Inherited;
-                }
+                },
                 None => *vis = Visibility::Hidden,
             }
         }
@@ -808,7 +750,7 @@ pub(super) fn update_paper_doll(
                     img.image = hndl;
                 }
                 *vis = Visibility::Inherited;
-            }
+            },
             None => *vis = Visibility::Hidden,
         }
     }
@@ -818,30 +760,25 @@ pub(super) fn update_paper_doll(
             EquipSlotId::Clothing(s) => (inventory.equipped_clothing.get(s), false),
             EquipSlotId::Hand(HandSlot::MainHand) => {
                 (inventory.equipped_hands.main_hand.clone(), false)
-            }
+            },
             EquipSlotId::Hand(HandSlot::OffHand) => {
-                if let Some(two_h) = inventory
-                    .equipped_hands
-                    .is_off_hand_occupied_by_two_handed(&registry)
+                if let Some(two_h) =
+                    inventory.equipped_hands.is_off_hand_occupied_by_two_handed(&registry)
                 {
                     (Some(two_h), true)
                 } else {
                     (inventory.equipped_hands.off_hand.clone(), false)
                 }
-            }
+            },
         };
         match item_opt {
             Some(id) => {
                 if let Some(hndl) = icons.as_ref().and_then(|res| res.0.get(&id).cloned()) {
                     img.image = hndl;
                 }
-                img.color = if dimmed {
-                    Color::srgba(1.0, 1.0, 1.0, 0.42)
-                } else {
-                    Color::WHITE
-                };
+                img.color = if dimmed { Color::srgba(1.0, 1.0, 1.0, 0.42) } else { Color::WHITE };
                 *vis = Visibility::Inherited;
-            }
+            },
             None => *vis = Visibility::Hidden,
         }
     }
@@ -858,20 +795,16 @@ pub(super) fn update_paper_doll(
                 .as_ref()
                 .map_or_else(|| "Unarmed".to_string(), |id| registry.short_name(id).to_string()),
             EquipSlotId::Hand(HandSlot::OffHand) => {
-                if inventory
-                    .equipped_hands
-                    .is_off_hand_occupied_by_two_handed(&registry)
-                    .is_some()
+                if inventory.equipped_hands.is_off_hand_occupied_by_two_handed(&registry).is_some()
                 {
                     "2H Occupied".to_string()
                 } else {
-                    inventory
-                        .equipped_hands
-                        .off_hand
-                        .as_ref()
-                        .map_or_else(|| "Empty".to_string(), |id| registry.short_name(id).to_string())
+                    inventory.equipped_hands.off_hand.as_ref().map_or_else(
+                        || "Empty".to_string(),
+                        |id| registry.short_name(id).to_string(),
+                    )
                 }
-            }
+            },
         };
     }
 }
@@ -886,27 +819,15 @@ pub(super) fn update_bag_and_preview(
     mut card_icon: Query<(&mut ImageNode, &mut Visibility), With<PreviewCardIcon>>,
     mut card_title: Query<
         &mut Text,
-        (
-            With<PreviewCardTitle>,
-            Without<PreviewCardMeta>,
-            Without<PreviewCardDesc>,
-        ),
+        (With<PreviewCardTitle>, Without<PreviewCardMeta>, Without<PreviewCardDesc>),
     >,
     mut card_meta: Query<
         &mut Text,
-        (
-            With<PreviewCardMeta>,
-            Without<PreviewCardTitle>,
-            Without<PreviewCardDesc>,
-        ),
+        (With<PreviewCardMeta>, Without<PreviewCardTitle>, Without<PreviewCardDesc>),
     >,
     mut card_desc: Query<
         &mut Text,
-        (
-            With<PreviewCardDesc>,
-            Without<PreviewCardTitle>,
-            Without<PreviewCardMeta>,
-        ),
+        (With<PreviewCardDesc>, Without<PreviewCardTitle>, Without<PreviewCardMeta>),
     >,
     diff_container_query: Query<(Entity, Option<&Children>), With<PreviewDiffContainer>>,
     mut popover_visibility: Query<
@@ -977,11 +898,7 @@ pub(super) fn update_bag_and_preview(
                     } else {
                         Color::srgba(0.35, 0.45, 0.58, 0.45)
                     };
-                    let hotkey = if idx < 9 {
-                        format!("[{}] ", idx + 1)
-                    } else {
-                        String::new()
-                    };
+                    let hotkey = if idx < 9 { format!("[{}] ", idx + 1) } else { String::new() };
                     let badge = if equipped { " [EQUIPPED]" } else { "" };
                     let icon_handle = icons
                         .as_ref()
@@ -1010,18 +927,14 @@ pub(super) fn update_bag_and_preview(
                             BorderColor::all(border),
                             BackgroundColor(bg),
                         ))
-                        .observe(
-                            move |_: On<PointerOver>, mut state: ResMut<InventoryUiState>| {
-                                state.hovered_item = Some(hover_item.clone());
-                            },
-                        )
-                        .observe(
-                            move |_: On<PointerOut>, mut state: ResMut<InventoryUiState>| {
-                                if state.hovered_item.as_ref() == Some(&out_item) {
-                                    state.hovered_item = None;
-                                }
-                            },
-                        )
+                        .observe(move |_: On<PointerOver>, mut state: ResMut<InventoryUiState>| {
+                            state.hovered_item = Some(hover_item.clone());
+                        })
+                        .observe(move |_: On<PointerOut>, mut state: ResMut<InventoryUiState>| {
+                            if state.hovered_item.as_ref() == Some(&out_item) {
+                                state.hovered_item = None;
+                            }
+                        })
                         .observe(
                             move |_: On<PointerClick>,
                                   mut players: Query<&mut Inventory, With<Player>>,
@@ -1031,11 +944,7 @@ pub(super) fn update_bag_and_preview(
                                     let was_equipped = inv.is_equipped(&click_item, &registry);
                                     inv.toggle_equip(&click_item, &registry);
                                     state.selected_index = idx;
-                                    let verb = if was_equipped {
-                                        "Unequipped"
-                                    } else {
-                                        "Equipped"
-                                    };
+                                    let verb = if was_equipped { "Unequipped" } else { "Equipped" };
                                     state.show_notification(format!(
                                         "{verb} {}",
                                         registry.name(&click_item)
@@ -1122,14 +1031,14 @@ pub(super) fn update_bag_and_preview(
     }
     if a.range > 0.0 || cmp.range_delta.abs() > 0.001 {
         stat_lines.push((
-            format!("Reach: {:.0} {}", a.range, fmt_delta_f(cmp.range_delta as f64, 0)),
-            diff_color(cmp.range_delta as f64, false),
+            format!("Reach: {:.0} {}", a.range, fmt_delta_f(f64::from(cmp.range_delta), 0)),
+            diff_color(f64::from(cmp.range_delta), false),
         ));
     }
     if a.swing_arc > 0.0 || cmp.arc_delta.abs() > 0.001 {
         stat_lines.push((
-            format!("Cleave Arc: {:.2} {}", a.swing_arc, fmt_delta_f(cmp.arc_delta as f64, 2)),
-            diff_color(cmp.arc_delta as f64, false),
+            format!("Cleave Arc: {:.2} {}", a.swing_arc, fmt_delta_f(f64::from(cmp.arc_delta), 2)),
+            diff_color(f64::from(cmp.arc_delta), false),
         ));
     }
     if a.swing_duration > 0.0 || cmp.swing_delta.abs() > 0.001 {
@@ -1137,9 +1046,9 @@ pub(super) fn update_bag_and_preview(
             format!(
                 "Swing Time: {:.2}s {}",
                 a.swing_duration,
-                fmt_delta_f(cmp.swing_delta as f64, 2)
+                fmt_delta_f(f64::from(cmp.swing_delta), 2)
             ),
-            diff_color(cmp.swing_delta as f64, true),
+            diff_color(f64::from(cmp.swing_delta), true),
         ));
     }
     if a.reach_bonus > 0.0 || cmp.reach_bonus_delta.abs() > 0.001 {
@@ -1147,9 +1056,9 @@ pub(super) fn update_bag_and_preview(
             format!(
                 "Reach Bonus: +{:.0} {}",
                 a.reach_bonus,
-                fmt_delta_f(cmp.reach_bonus_delta as f64, 0)
+                fmt_delta_f(f64::from(cmp.reach_bonus_delta), 0)
             ),
-            diff_color(cmp.reach_bonus_delta as f64, false),
+            diff_color(f64::from(cmp.reach_bonus_delta), false),
         ));
     }
     if a.armor > 0.0 || cmp.armor_delta.abs() > 0.001 {
@@ -1160,12 +1069,8 @@ pub(super) fn update_bag_and_preview(
     }
     if a.warmth != 0 || cmp.warmth_delta != 0 {
         stat_lines.push((
-            format!(
-                "Warmth: {} {}",
-                a.warmth,
-                fmt_delta_f(cmp.warmth_delta as f64, 0)
-            ),
-            diff_color(cmp.warmth_delta as f64, false),
+            format!("Warmth: {} {}", a.warmth, fmt_delta_f(f64::from(cmp.warmth_delta), 0)),
+            diff_color(f64::from(cmp.warmth_delta), false),
         ));
     }
 

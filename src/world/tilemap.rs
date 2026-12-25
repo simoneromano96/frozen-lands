@@ -86,7 +86,7 @@ fn resolve_tile_index(
         None => {
             error!("Unknown tile '{name}' in layer '{layer_name}'");
             None
-        }
+        },
     }
 }
 
@@ -95,14 +95,9 @@ fn resolve_layer(
     size: TilemapSize,
     tilesets: &HashMap<String, &TilesetDefinition>,
 ) -> (String, Option<Vec<Option<u32>>>, Option<String>) {
-    let tileset = layer
-        .tileset
-        .as_deref()
-        .and_then(|id| tilesets.get(id).copied());
-    let texture_path = tileset
-        .map(|ts| ts.texture.clone())
-        .or_else(|| layer.texture.clone())
-        .unwrap_or_default();
+    let tileset = layer.tileset.as_deref().and_then(|id| tilesets.get(id).copied());
+    let texture_path =
+        tileset.map(|ts| ts.texture.clone()).or_else(|| layer.texture.clone()).unwrap_or_default();
     let lookup = tileset.map(TilesetDefinition::lookup_table);
 
     let fill_index =
@@ -137,10 +132,7 @@ pub(super) fn render_level(
     definition: &LevelDefinition,
     tilesets: &HashMap<String, &TilesetDefinition>,
 ) -> LevelWalkability {
-    let size = TilemapSize {
-        x: definition.size[0],
-        y: definition.size[1],
-    };
+    let size = TilemapSize { x: definition.size[0], y: definition.size[1] };
 
     let mut walkable = vec![true; (size.x * size.y) as usize];
     let mut sorted_layers: Vec<&TileLayer> = definition.layers.iter().collect();
@@ -151,9 +143,7 @@ pub(super) fn render_level(
         let Some(indices) = indices_opt else {
             continue;
         };
-        let ts_def = tileset_id
-            .as_deref()
-            .and_then(|id| tilesets.get(id).copied());
+        let ts_def = tileset_id.as_deref().and_then(|id| tilesets.get(id).copied());
 
         // Apply walkability in depth order so bridges and doors override underlying water/walls.
         if let Some(ts) = ts_def {

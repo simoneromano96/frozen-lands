@@ -15,11 +15,47 @@ use crate::{
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct PaintedScene {
+    #[serde(default)]
     pub background: String,
     pub walkmask: String,
     #[serde(default)]
-    pub foreground: Option<String>,
+    pub foreground: String,
+    #[serde(default)]
+    pub layers: Vec<PaintedLayer>,
     pub world_size: [f32; 2],
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct PaintedLayer {
+    pub image: String,
+    #[serde(default)]
+    pub sort: LayerSort,
+}
+
+#[derive(Clone, Debug, Deserialize, Default, PartialEq)]
+pub(crate) enum LayerSort {
+    #[default]
+    Background,
+    Overlay,
+    GroundLine(Vec<[f32; 2]>),
+}
+
+impl PaintedScene {
+    /// Resolve legacy `background`/`foreground` shorthands and explicit
+    /// `layers` into one ordered list of `(image path, sort mode)`.
+    pub(crate) fn resolved_layers(&self) -> Vec<(String, LayerSort)> {
+        let mut layers = Vec::new();
+        if !self.background.trim().is_empty() {
+            layers.push((self.background.clone(), LayerSort::Background));
+        }
+        for layer in &self.layers {
+            layers.push((layer.image.clone(), layer.sort.clone()));
+        }
+        if !self.foreground.trim().is_empty() {
+            layers.push((self.foreground.clone(), LayerSort::Overlay));
+        }
+        layers
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -106,23 +142,66 @@ impl LevelDefinition {
 
     pub(crate) fn validate(&self) -> Result<(), io::Error> {
         if let Some(scene) = &self.scene {
-            if scene.background.trim().is_empty() || scene.walkmask.trim().is_empty() {
+            if scene.walkmask.trim().is_empty() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "painted scene requires non-empty background and walkmask paths",
-                ));
-            }
-            if scene.foreground.as_deref().is_some_and(|p| p.trim().is_empty()) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "painted scene foreground path cannot be empty",
+                    "painted scene requires a non-empty walkmask path",
                 ));
             }
             let (ww, wh) = (scene.world_size[0], scene.world_size[1]);
-            if !ww.is_finite() || !wh.is_finite() || ww <= 0.0 || wh <= 0.0 || ww > 16384.0 || wh > 16384.0 {
+            if !ww.is_finite()
+                || !wh.is_finite()
+                || ww <= 0.0
+                || wh <= 0.0
+                || ww > 16384.0
+                || wh > 16384.0
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "painted scene world_size must be finite and within (0, 16384]",
+                ));
+            }
+            let layers = scene.resolved_layers();
+            if layers.is_empty() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "painted scene requires at least one layer",
+                ));
+            }
+            let mut has_background = false;
+            for (image, sort) in &layers {
+                if image.trim().is_empty() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "painted scene layer image path cannot be empty",
+                    ));
+                }
+                match sort {
+                    LayerSort::Background => has_background = true,
+                    LayerSort::Overlay => {},
+                    LayerSort::GroundLine(points) => {
+                        if points.is_empty()
+                            || points.iter().any(|[x, y]| {
+                                !x.is_finite()
+                                    || !y.is_finite()
+                                    || *x < 0.0
+                                    || *y < 0.0
+                                    || *x > ww
+                                    || *y > wh
+                            })
+                        {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "painted scene ground line needs at least one finite in-bounds point",
+                            ));
+                        }
+                    },
+                }
+            }
+            if !has_background {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "painted scene requires a background layer",
                 ));
             }
         } else {
@@ -152,14 +231,8 @@ impl LevelDefinition {
 
             let mut names = HashSet::new();
             for layer in &self.layers {
-                let has_source = layer
-                    .tileset
-                    .as_deref()
-                    .is_some_and(|s| !s.trim().is_empty())
-                    || layer
-                        .texture
-                        .as_deref()
-                        .is_some_and(|s| !s.trim().is_empty());
+                let has_source = layer.tileset.as_deref().is_some_and(|s| !s.trim().is_empty())
+                    || layer.texture.as_deref().is_some_and(|s| !s.trim().is_empty());
                 if layer.name.trim().is_empty()
                     || !has_source
                     || !layer.depth.is_finite()
@@ -192,7 +265,9 @@ impl LevelDefinition {
                     ));
                 }
                 if layer.tiles.iter().any(|tile| {
-                    tile.x >= width || tile.y >= height || (tile.index.is_none() && tile.tile.is_none())
+                    tile.x >= width
+                        || tile.y >= height
+                        || (tile.index.is_none() && tile.tile.is_none())
                 }) {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
@@ -216,11 +291,7 @@ impl LevelDefinition {
                 "level must contain exactly one player spawn",
             ));
         }
-        if self
-            .entities
-            .iter()
-            .any(|entity| !self.in_bounds(entity.x, entity.y))
-        {
+        if self.entities.iter().any(|entity| !self.in_bounds(entity.x, entity.y)) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "entity is outside the level bounds",
@@ -243,9 +314,7 @@ impl LevelDefinition {
 
         let mut npc_ids = HashSet::new();
         for npc in &self.npcs {
-            if npc.id.trim().is_empty()
-                || !self.in_bounds(npc.x, npc.y)
-                || !npc_ids.insert(&npc.id)
+            if npc.id.trim().is_empty() || !self.in_bounds(npc.x, npc.y) || !npc_ids.insert(&npc.id)
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -284,7 +353,7 @@ impl LevelDefinition {
             if !asset_file_exists(pack) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("item pack '{}' does not exist under assets/", pack),
+                    format!("item pack '{pack}' does not exist under assets/"),
                 ));
             }
         }
@@ -324,10 +393,7 @@ impl LevelDefinition {
 
 fn asset_file_exists(rel_path: &str) -> bool {
     std::path::Path::new("assets").join(rel_path).exists()
-        || std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("assets")
-            .join(rel_path)
-            .exists()
+        || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(rel_path).exists()
 }
 
 pub(crate) fn parse_level(bytes: &[u8]) -> Result<LevelDefinition, io::Error> {
@@ -541,6 +607,58 @@ mod tests {
             def.validate_against_catalog(&registry)
                 .expect("shipped level must resolve against core registry");
         }
+    }
+
+    #[test]
+    fn validates_layered_painted_scenes_with_ground_lines() {
+        let layered = r#"(
+            title: "Layered Crossing",
+            introduction: "Test",
+            scene: Some((
+                walkmask: "levels/walk.png",
+                world_size: (800.0, 600.0),
+                layers: [
+                    (image: "levels/bg.png", sort: Background),
+                    (image: "levels/fg.png", sort: GroundLine([(100.0, 400.0), (500.0, 300.0)])),
+                    (image: "levels/overlay.png", sort: Overlay),
+                ],
+            )),
+            entities: [(kind: PlayerSpawn, x: 400.0, y: 300.0)],
+        )"#;
+        let def = parse_level(layered.as_bytes()).unwrap();
+        let scene = def.scene.as_ref().unwrap();
+        let layers = scene.resolved_layers();
+        assert_eq!(layers.len(), 3);
+        assert_eq!(layers[0].1, LayerSort::Background);
+        assert!(matches!(layers[1].1, LayerSort::GroundLine(_)));
+        assert_eq!(layers[2].1, LayerSort::Overlay);
+
+        let missing_background = r#"(
+            title: "No Background",
+            introduction: "",
+            scene: Some((
+                walkmask: "levels/walk.png",
+                world_size: (800.0, 600.0),
+                layers: [(image: "levels/fg.png", sort: Overlay)],
+            )),
+            entities: [(kind: PlayerSpawn, x: 400.0, y: 300.0)],
+        )"#;
+        assert!(parse_level(missing_background.as_bytes()).is_err());
+
+        let bad_ground_line = r#"(
+            title: "Bad Ground Line",
+            introduction: "",
+            scene: Some((
+                walkmask: "levels/walk.png",
+                world_size: (800.0, 600.0),
+                layers: [
+                    (image: "levels/bg.png", sort: Background),
+                    (image: "levels/fg.png", sort: GroundLine([(100.0, 900.0)])),
+                ],
+            )),
+            entities: [(kind: PlayerSpawn, x: 400.0, y: 300.0)],
+        )"#;
+        assert!(parse_level(bad_ground_line.as_bytes()).is_err());
     }
 
     #[test]

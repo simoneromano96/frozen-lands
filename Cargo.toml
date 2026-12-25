@@ -2,6 +2,7 @@
 name = "frozen-lands"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.97.1"
 
 [dependencies]
 bevy = "0.20.1"
@@ -17,3 +18,35 @@ opt-level = 1
 # Enable link time optimizations
 [profile.release]
 lto = "thin"
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+unused_qualifications = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+
+# Bevy systems receive Commands, Resources, Queries and Events by value.
+needless_pass_by_value = "allow"
+# Gameplay math converts between integer counts, f64 and f32 freely.
+cast_precision_loss = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+# Readability of gameplay math matters more than fused multiply-add.
+suboptimal_flops = "allow"
+# Exact comparisons against authored constants and in tests are intentional.
+float_cmp = "allow"
+# Explicit pub(crate) documents crate-internal visibility.
+redundant_pub_crate = "allow"
+# Long systems, tests and level setup functions are clearer left intact.
+too_many_lines = "allow"
+# Not meaningful for an application crate.
+missing_const_for_fn = "allow"
+# Readability preference for plain if/else over combinator chains.
+option_if_let_else = "allow"
+map_unwrap_or = "allow"
+single_match_else = "allow"
+

@@ -6,14 +6,13 @@ use crate::{
     player::{Attackable, TrainingDummy},
 };
 
-fn ground(x: u32, y: u32) -> Option<u32> {
-    let snow = match (x * 11 + y * 7) % 13 {
+fn ground(x: u32, y: u32) -> u32 {
+    match (x * 11 + y * 7) % 13 {
         0 => 1,
         1 => 2,
         2 => 3,
         _ => 0,
-    };
-    Some(snow)
+    }
 }
 
 fn arena(x: u32, y: u32) -> Option<u32> {
@@ -43,7 +42,7 @@ pub(super) fn prepare_level(
     props: &PropAssets,
     registry: &ItemRegistry,
 ) {
-    tilemap::spawn_test_layer(commands, exterior_tiles.clone(), 0.0, ground);
+    tilemap::spawn_test_layer(commands, exterior_tiles.clone(), 0.0, |x, y| Some(ground(x, y)));
     tilemap::spawn_test_layer(commands, exterior_tiles, 0.1, arena);
 
     // Weapons & Shields chest (all 6 hand items: 1H, 2H, shields, lantern)
@@ -52,10 +51,7 @@ pub(super) fn prepare_level(
             custom_size: Some(Vec2::splat(64.0)),
             ..Sprite::from_atlas_image(
                 props.weapons_chest_image.clone(),
-                TextureAtlas {
-                    layout: props.chest_layout.clone(),
-                    index: 0,
-                },
+                TextureAtlas { layout: props.chest_layout.clone(), index: 0 },
             )
         },
         Transform::from_xyz(-110.0, 64.0, 1.5),
@@ -79,10 +75,7 @@ pub(super) fn prepare_level(
             custom_size: Some(Vec2::splat(64.0)),
             ..Sprite::from_atlas_image(
                 props.clothing_chest_image.clone(),
-                TextureAtlas {
-                    layout: props.chest_layout.clone(),
-                    index: 0,
-                },
+                TextureAtlas { layout: props.chest_layout.clone(), index: 0 },
             )
         },
         Transform::from_xyz(110.0, 64.0, 1.5),
@@ -142,50 +135,30 @@ pub(super) fn prepare_level(
             custom_size: Some(Vec2::splat(64.0)),
             ..Sprite::from_atlas_image(
                 props.crates_barrels.clone(),
-                TextureAtlas {
-                    layout: props.two_col_layout.clone(),
-                    index: 0,
-                },
+                TextureAtlas { layout: props.two_col_layout.clone(), index: 0 },
             )
         },
         Transform::from_xyz(172.0, 12.0, 1.4),
         LevelScoped,
     ));
 
-    for (x, y) in [
-        (-190.0, 125.0),
-        (190.0, 125.0),
-        (-190.0, -125.0),
-        (190.0, -125.0),
-    ] {
+    for (x, y) in [(-190.0, 125.0), (190.0, 125.0), (-190.0, -125.0), (190.0, -125.0)] {
         commands.spawn((
             Sprite {
                 custom_size: Some(Vec2::splat(64.0)),
                 ..Sprite::from_atlas_image(
                     props.brazier_image.clone(),
-                    TextureAtlas {
-                        layout: props.brazier_layout.clone(),
-                        index: 0,
-                    },
+                    TextureAtlas { layout: props.brazier_layout.clone(), index: 0 },
                 )
             },
             Transform::from_xyz(x, y, 1.45),
-            AnimatedProp {
-                timer: Timer::from_seconds(0.14, TimerMode::Repeating),
-                frames: 3,
-            },
+            AnimatedProp { timer: Timer::from_seconds(0.14, TimerMode::Repeating), frames: 3 },
             LevelScoped,
         ));
     }
 
-    for (idx, (x, y)) in [
-        (-340.0, 95.0),
-        (340.0, 95.0),
-        (-340.0, -95.0),
-        (340.0, -95.0),
-    ]
-    .into_iter()
-    .enumerate()
+    for (idx, (x, y)) in
+        [(-340.0, 95.0), (340.0, 95.0), (-340.0, -95.0), (340.0, -95.0)].into_iter().enumerate()
     {
         let (image, frame) = if idx % 2 == 0 {
             (props.ice_crystals.clone(), idx / 2 % 2)
@@ -197,10 +170,7 @@ pub(super) fn prepare_level(
                 custom_size: Some(Vec2::splat(64.0)),
                 ..Sprite::from_atlas_image(
                     image,
-                    TextureAtlas {
-                        layout: props.two_col_layout.clone(),
-                        index: frame,
-                    },
+                    TextureAtlas { layout: props.two_col_layout.clone(), index: frame },
                 )
             },
             Transform::from_xyz(x, y, 1.35),
@@ -209,12 +179,7 @@ pub(super) fn prepare_level(
     }
 
     let layout = enemy::wolf_layout(layouts);
-    for (x, y) in [
-        (-260.0, 180.0),
-        (260.0, 180.0),
-        (-260.0, -180.0),
-        (260.0, -180.0),
-    ] {
+    for (x, y) in [(-260.0, 180.0), (260.0, 180.0), (-260.0, -180.0), (260.0, -180.0)] {
         enemy::spawn_wolf(commands, wolf_texture.clone(), layout.clone(), x, y);
     }
 
@@ -247,21 +212,20 @@ mod tests {
     fn arena_spawns_wolves_chests_props_and_ground() {
         let reg = ItemRegistry::load_default();
         let mut app = App::new();
-        app.init_resource::<Assets<TextureAtlasLayout>>()
-            .add_systems(
-                Startup,
-                move |mut commands: Commands, mut layouts: ResMut<Assets<TextureAtlasLayout>>| {
-                    let props = PropAssets::placeholder(&mut layouts);
-                    prepare_level(
-                        &mut commands,
-                        Handle::default(),
-                        Handle::default(),
-                        &mut layouts,
-                        &props,
-                        &reg,
-                    );
-                },
-            );
+        app.init_resource::<Assets<TextureAtlasLayout>>().add_systems(
+            Startup,
+            move |mut commands: Commands, mut layouts: ResMut<Assets<TextureAtlasLayout>>| {
+                let props = PropAssets::placeholder(&mut layouts);
+                prepare_level(
+                    &mut commands,
+                    Handle::default(),
+                    Handle::default(),
+                    &mut layouts,
+                    &props,
+                    &reg,
+                );
+            },
+        );
         app.update();
 
         let world = app.world_mut();
@@ -270,10 +234,7 @@ mod tests {
         assert_eq!(enemies.len(), 4);
         for (_, sprite, transform) in enemies {
             let atlas = sprite.texture_atlas.as_ref().unwrap();
-            let layout = world
-                .resource::<Assets<TextureAtlasLayout>>()
-                .get(&atlas.layout)
-                .unwrap();
+            let layout = world.resource::<Assets<TextureAtlasLayout>>().get(&atlas.layout).unwrap();
             assert_eq!(layout.textures[1].min, UVec2::new(512, 0));
             assert!(transform.translation.truncate().length() > ATTACK_RANGE);
         }
@@ -281,15 +242,9 @@ mod tests {
         let mut chests = world.query::<(&Chest, &Sprite)>();
         let chests: Vec<_> = chests.iter(world).collect();
         assert_eq!(chests.len(), 2);
-        let weapons = chests
-            .iter()
-            .find(|(c, _)| c.kind == ChestKind::Weapons)
-            .unwrap();
+        let weapons = chests.iter().find(|(c, _)| c.kind == ChestKind::Weapons).unwrap();
         assert_eq!(weapons.0.contents.len(), 7);
-        let clothing = chests
-            .iter()
-            .find(|(c, _)| c.kind == ChestKind::Clothing)
-            .unwrap();
+        let clothing = chests.iter().find(|(c, _)| c.kind == ChestKind::Clothing).unwrap();
         assert!(clothing.0.contents.len() >= 10);
 
         let mut maps = world.query::<&bevy_ecs_tilemap::prelude::TileStorage>();
@@ -327,9 +282,7 @@ mod tests {
                 Transform::from_xyz(110.0, 20.0, 2.0),
             ))
             .id();
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyE);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyE);
         app.update();
 
         let inv = app.world().get::<Inventory>(player).unwrap();
@@ -347,10 +300,7 @@ mod tests {
             .add_systems(Update, update_enemies);
         let player = app
             .world_mut()
-            .spawn((
-                Player::new(&GameLevel::Ron("levels/intro.ron".into())),
-                Transform::default(),
-            ))
+            .spawn((Player::new(&GameLevel::Ron("levels/intro.ron".into())), Transform::default()))
             .id();
         let enemy = app
             .world_mut()
@@ -361,30 +311,15 @@ mod tests {
             ))
             .id();
 
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_secs(1));
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_secs(1));
         app.update();
-        assert_eq!(
-            app.world().get::<Transform>(enemy).unwrap().translation.x,
-            105.0
-        );
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_secs(1));
+        assert_eq!(app.world().get::<Transform>(enemy).unwrap().translation.x, 105.0);
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_secs(1));
         app.update();
-        assert_eq!(
-            app.world().get::<Transform>(enemy).unwrap().translation.x,
-            ATTACK_RANGE
-        );
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_secs(1));
+        assert_eq!(app.world().get::<Transform>(enemy).unwrap().translation.x, ATTACK_RANGE);
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_secs(1));
         app.update();
-        assert_eq!(
-            app.world().get::<Player>(player).unwrap().health,
-            Health::Finite(90.0)
-        );
+        assert_eq!(app.world().get::<Player>(player).unwrap().health, Health::Finite(90.0));
     }
 
     #[test]
@@ -407,15 +342,10 @@ mod tests {
             Transform::from_xyz(ATTACK_RANGE, 0.0, 1.9),
             Sprite::from_atlas_image(Handle::default(), TextureAtlas::default()),
         ));
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_secs(1));
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_secs(1));
         app.update();
 
-        assert_eq!(
-            app.world().get::<Player>(player).unwrap().health,
-            Health::Finite(94.5)
-        );
+        assert_eq!(app.world().get::<Player>(player).unwrap().health, Health::Finite(94.5));
         assert!(matches!(
             app.world().get::<Player>(player).unwrap().action,
             Some(crate::player::PlayerAction::Hurt(_))
@@ -433,11 +363,7 @@ mod tests {
             .insert_resource(reg.clone())
             .add_systems(
                 Update,
-                (
-                    crate::player::update_cursor_world_pos,
-                    crate::player::attack,
-                    update_enemies,
-                )
+                (crate::player::update_cursor_world_pos, crate::player::attack, update_enemies)
                     .chain(),
             );
         let mut inv = Inventory::starter(&GameLevel::Test, &reg);
@@ -461,22 +387,14 @@ mod tests {
             ))
             .id();
         // Point cursor directly on wolf and Left Click with Ember Claymore (52 DMG > 50 HP wolf!)
-        app.world_mut()
-            .resource_mut::<crate::player::CursorWorldPos>()
-            .0 = Some(Vec2::new(0.0, -40.0));
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Left);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_secs(1));
+        app.world_mut().resource_mut::<crate::player::CursorWorldPos>().0 =
+            Some(Vec2::new(0.0, -40.0));
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_secs(1));
         app.update();
 
         assert!(app.world().get_entity(wolf).is_err());
-        assert_eq!(
-            app.world().get::<Player>(player).unwrap().health,
-            Health::Finite(100.0)
-        );
+        assert_eq!(app.world().get::<Player>(player).unwrap().health, Health::Finite(100.0));
     }
 
     #[test]
@@ -486,10 +404,7 @@ mod tests {
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<crate::player::CursorWorldPos>()
             .init_resource::<ItemRegistry>()
-            .add_systems(
-                Update,
-                (crate::player::handle_parry_and_bow, update_enemies).chain(),
-            );
+            .add_systems(Update, (crate::player::handle_parry_and_bow, update_enemies).chain());
         let player = app
             .world_mut()
             .spawn((
@@ -508,38 +423,22 @@ mod tests {
             .id();
 
         // Advance wolf windup close to attack
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(650));
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(650));
         app.update();
 
         // Raise Right-Click parry right before wolf swings
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Right);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(150));
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(150));
         app.update();
 
         // Wolf swung into parry: zero damage, wolf staggered!
-        assert_eq!(
-            app.world().get::<Player>(player).unwrap().health,
-            Health::Finite(100.0)
-        );
+        assert_eq!(app.world().get::<Player>(player).unwrap().health, Health::Finite(100.0));
         assert!(app.world().get::<Enemy>(wolf).unwrap().is_staggered());
 
         // While staggered, another tick causes zero damage
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .reset_all();
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(800));
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(800));
         app.update();
-        assert_eq!(
-            app.world().get::<Player>(player).unwrap().health,
-            Health::Finite(100.0)
-        );
+        assert_eq!(app.world().get::<Player>(player).unwrap().health, Health::Finite(100.0));
     }
 }
