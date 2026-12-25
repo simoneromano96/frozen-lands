@@ -1,8 +1,10 @@
+mod abilities;
 mod inventory;
 mod player;
 mod quest;
 mod world;
 
+use abilities::AbilityPlugin;
 use bevy::{app::AppExit, prelude::*};
 use inventory::InventoryPlugin;
 use player::PlayerPlugin;
@@ -65,8 +67,8 @@ fn main() {
 
     App::new()
         .insert_resource(level)
-        .add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()))
-        .add_plugins((PlayerPlugin, InventoryPlugin, QuestPlugin, WorldPlugin))
+        .add_plugins(DefaultPlugins.set(ImagePlugin::default_linear()))
+        .add_plugins((PlayerPlugin, InventoryPlugin, AbilityPlugin, QuestPlugin, WorldPlugin))
         .add_systems(Startup, setup_camera)
         .add_systems(Update, exit_on_escape)
         .run();

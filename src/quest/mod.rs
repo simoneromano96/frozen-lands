@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use crate::{
-    inventory::{Inventory, InventoryUiState},
+    inventory::{Inventory, InventoryUiState, ItemRegistry},
     player::Player,
     world::LevelPortal,
 };
@@ -308,6 +308,7 @@ fn update_nearby_prompt(
 pub(crate) fn interact_with_npcs(
     mut commands: Commands,
     keyboard: Res<ButtonInput<KeyCode>>,
+    registry: Res<ItemRegistry>,
     mut journal: ResMut<QuestJournal>,
     mut dialog: Option<ResMut<ActiveDialog>>,
     mut ui_state: Option<ResMut<InventoryUiState>>,
@@ -342,14 +343,14 @@ pub(crate) fn interact_with_npcs(
                             .map(|d| d.title.clone())
                             .unwrap_or(id);
                         if let Ok((_, _, mut inv)) = players.single_mut() {
-                            let added = inv.loot_items(&rewards);
+                            let added = inv.loot_items(&rewards, &registry);
                             if let Some(ui) = ui_state.as_mut() {
                                 if added.is_empty() {
                                     ui.show_notification(format!("Quest Complete: {title}"));
                                 } else {
                                     let names = added
                                         .iter()
-                                        .map(|i| i.name())
+                                        .map(|i| registry.name(i))
                                         .collect::<Vec<_>>()
                                         .join(", ");
                                     ui.show_notification(format!(
@@ -533,7 +534,7 @@ impl Plugin for QuestPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inventory::{ClothingItem, HandItem, ItemId};
+    use crate::inventory::ItemId;
 
     #[test]
     fn quest_lifecycle_accept_progress_turn_in_and_rewards() {
@@ -556,8 +557,8 @@ mod tests {
                 text: "Well fought, Cassian.".into(),
             }],
             rewards: vec![
-                ItemId::Hand(HandItem::EmberClaymore),
-                ItemId::Clothing(ClothingItem::CrimsonBearcloak),
+                ItemId::new("ember_claymore"),
+                ItemId::new("crimson_bearcloak"),
             ],
         }]);
 
@@ -589,5 +590,27 @@ mod tests {
         assert_eq!(rewards.len(), 2);
         assert_eq!(journal.statuses.get("wolves"), Some(&QuestStatus::Completed));
         assert!(journal.marker_for_npc("freya").is_none());
+    }
+
+    #[test]
+    fn both_shipped_levels_resolve_all_quest_rewards() {
+        let registry = ItemRegistry::load_default();
+        for shipped in [
+            include_str!("../../assets/levels/intro.ron"),
+            include_str!("../../assets/levels/longhouse_interior.ron"),
+        ] {
+            let def = crate::world::parse_level(shipped.as_bytes()).unwrap();
+            def.validate_against_catalog(&registry).unwrap();
+            for quest in &def.quests {
+                for reward in &quest.rewards {
+                    assert!(
+                        registry.get(reward).is_some(),
+                        "quest '{}' reward '{}' missing from registry",
+                        quest.id,
+                        reward.as_str()
+                    );
+                }
+            }
+        }
     }
 }

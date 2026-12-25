@@ -2,7 +2,7 @@
     id: "frostland_exterior",
     name: "Frostland Exterior & Viking Village",
     texture: "tiles/frostland_exterior.png",
-    tile_size: (64, 64),
+    tile_size: (128, 128),
     columns: 8,
     rows: 8,
     tiles: [

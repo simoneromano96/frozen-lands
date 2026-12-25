@@ -6,16 +6,23 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 
-use crate::inventory::{ClothingItem, ClothingSlot, HandItem, Inventory};
+use crate::inventory::{ClothingSlot, ItemId, ItemRegistry, Inventory};
 use crate::GameLevel;
 
-pub(crate) use attack::{attack, spawn_hit_effect, Attackable, TrainingDummy};
+pub(crate) use attack::{
+    apply_damage_to_target, attack, direction_from_vec, handle_parry_and_bow, spawn_hit_effect,
+    spawn_projectile, update_cursor_world_pos, update_projectiles, update_target_reticle,
+    vec_from_direction, Attackable, CombatState, CursorWorldPos, HoveredEnemy, ProjectileKind,
+    TrainingDummy,
+};
+#[cfg(test)]
+pub(crate) use attack::PlayerProjectile;
 pub(crate) use movement::move_player;
 
 pub const HERO_NAME: &str = "Cassian";
 pub const HERO_ATLAS_COLUMNS: u32 = 18;
 pub const HERO_ATLAS_ROWS: u32 = 4;
-pub const HERO_FRAME_SIZE: u32 = 64;
+pub const HERO_FRAME_SIZE: u32 = 128;
 
 #[derive(Debug, PartialEq)]
 pub enum Health {
@@ -33,6 +40,12 @@ impl Health {
     pub(crate) fn heal_full(&mut self) {
         if let Self::Finite(health) = self {
             *health = 100.0;
+        }
+    }
+
+    pub(crate) fn heal(&mut self, amount: f64) {
+        if let Self::Finite(health) = self {
+            *health = (*health + amount).min(100.0);
         }
     }
 }
@@ -175,7 +188,41 @@ pub struct ClothingLayerSprite(pub ClothingSlot);
 pub struct HeroVisualAssets {
     pub base_sheet: Handle<Image>,
     pub atlas_layout: Handle<TextureAtlasLayout>,
-    pub clothing_sheets: HashMap<ClothingItem, Handle<Image>>,
+    pub clothing_sheets: HashMap<ItemId, Handle<Image>>,
+}
+
+fn sync_equipment_assets(
+    asset_server: Res<AssetServer>,
+    registry: Res<ItemRegistry>,
+    visuals: Option<ResMut<HeroVisualAssets>>,
+    attack_assets: Option<ResMut<attack::AttackAssets>>,
+    mut last_generation: Local<Option<u64>>,
+) {
+    if *last_generation == Some(registry.generation()) {
+        return;
+    }
+    *last_generation = Some(registry.generation());
+    if let Some(mut visuals) = visuals {
+        for id in registry.all_ids() {
+            if let Some(sheet) = registry.get(id).and_then(|def| def.sheet_path()) {
+                visuals
+                    .clothing_sheets
+                    .insert(id.clone(), asset_server.load(sheet.to_string()));
+            }
+        }
+    }
+    if let Some(mut attack_assets) = attack_assets {
+        for id in registry.all_ids() {
+            if registry.hand_def(id).is_some() {
+                let path = registry.icon_path(id);
+                if !path.is_empty() {
+                    attack_assets
+                        .weapon_sprites
+                        .insert(id.clone(), asset_server.load(path.to_string()));
+                }
+            }
+        }
+    }
 }
 
 #[derive(Component)]
@@ -306,18 +353,23 @@ fn setup(
     asset_server: Res<AssetServer>,
     mut texture_atlases: ResMut<Assets<TextureAtlasLayout>>,
     level: Res<GameLevel>,
+    registry: Res<ItemRegistry>,
 ) {
     let base_sheet = asset_server.load("player/spritesheet.png");
-    commands.insert_resource(attack::AttackAssets {
-        frostbrand: asset_server.load(HandItem::Frostbrand.icon_path()),
-        viking_bearded_axe: asset_server.load(HandItem::VikingBeardedAxe.icon_path()),
-        ember_claymore: asset_server.load(HandItem::EmberClaymore.icon_path()),
-    });
-
+    let mut weapon_sprites = HashMap::new();
     let mut clothing_sheets = HashMap::new();
-    for item in ClothingItem::ALL {
-        clothing_sheets.insert(item, asset_server.load(item.sheet_path()));
+    for id in registry.all_ids() {
+        if registry.hand_def(id).is_some() {
+            let path = registry.icon_path(id);
+            if !path.is_empty() {
+                weapon_sprites.insert(id.clone(), asset_server.load(path.to_string()));
+            }
+        }
+        if let Some(sheet) = registry.get(id).and_then(|def| def.sheet_path()) {
+            clothing_sheets.insert(id.clone(), asset_server.load(sheet.to_string()));
+        }
     }
+    commands.insert_resource(attack::AttackAssets { weapon_sprites });
 
     let atlas_layout = texture_atlases.add(TextureAtlasLayout::from_grid(
         UVec2::splat(HERO_FRAME_SIZE),
@@ -328,19 +380,23 @@ fn setup(
     ));
 
     let player = Player::new(&level);
-    let inventory = Inventory::starter(&level);
+    let inventory = Inventory::starter(&level, &registry);
 
     let player_entity = commands
         .spawn((
-            Sprite::from_atlas_image(
-                base_sheet.clone(),
-                TextureAtlas {
-                    layout: atlas_layout.clone(),
-                    index: 0,
-                },
-            ),
+            Sprite {
+                custom_size: Some(Vec2::splat(72.0)),
+                ..Sprite::from_atlas_image(
+                    base_sheet.clone(),
+                    TextureAtlas {
+                        layout: atlas_layout.clone(),
+                        index: 0,
+                    },
+                )
+            },
             Transform::from_xyz(0.0, 0.0, 2.0),
             player,
+            CombatState::default(),
             inventory.clone(),
             AnimationTimer(Timer::from_seconds(
                 HeroClip::Idle.frame_duration_secs(),
@@ -352,7 +408,8 @@ fn setup(
     for slot in ClothingSlot::ALL {
         let equipped = inventory.equipped_clothing.get(slot);
         let initial_image = equipped
-            .and_then(|item| clothing_sheets.get(&item).cloned())
+            .as_ref()
+            .and_then(|item| clothing_sheets.get(item).cloned())
             .unwrap_or_default();
         let visibility = if equipped.is_some() {
             Visibility::Inherited
@@ -362,13 +419,16 @@ fn setup(
         commands.spawn((
             ChildOf(player_entity),
             ClothingLayerSprite(slot),
-            Sprite::from_atlas_image(
-                initial_image,
-                TextureAtlas {
-                    layout: atlas_layout.clone(),
-                    index: 0,
-                },
-            ),
+            Sprite {
+                custom_size: Some(Vec2::splat(72.0)),
+                ..Sprite::from_atlas_image(
+                    initial_image,
+                    TextureAtlas {
+                        layout: atlas_layout.clone(),
+                        index: 0,
+                    },
+                )
+            },
             Transform::from_xyz(0.0, 0.0, slot.z_offset()),
             visibility,
         ));
@@ -401,14 +461,21 @@ pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup)
+        app.init_resource::<CursorWorldPos>()
+            .init_resource::<HoveredEnemy>()
+            .add_systems(Startup, (setup, attack::setup_combat_visuals))
             .add_systems(
                 Update,
                 (
                     move_player,
+                    update_cursor_world_pos,
+                    handle_parry_and_bow,
                     attack,
+                    update_projectiles,
                     follow_player,
+                    update_target_reticle,
                     player_animations,
+                    sync_equipment_assets,
                     sync_clothing_layers,
                 )
                     .chain(),
@@ -447,6 +514,7 @@ mod tests {
                 .init_asset::<Image>()
                 .init_asset::<TextureAtlasLayout>()
                 .insert_resource(level)
+                .insert_resource(ItemRegistry::load_default())
                 .add_systems(Startup, setup)
                 .add_systems(PostUpdate, update_health_ui);
             app.update();
@@ -470,11 +538,13 @@ mod tests {
     fn setup_spawns_seven_clothing_layers_in_ascending_z_order_and_syncs() {
         use bevy::asset::{AssetApp, AssetPlugin};
 
+        let reg = ItemRegistry::load_default();
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Image>()
             .init_asset::<TextureAtlasLayout>()
             .insert_resource(GameLevel::Test)
+            .insert_resource(reg.clone())
             .add_systems(Startup, setup)
             .add_systems(Update, (player_animations, sync_clothing_layers).chain());
         app.update();
@@ -514,10 +584,13 @@ mod tests {
             let (mut player, mut inv) = pq.single_mut(world).unwrap();
             player.direction = Direction::Left;
             player.status = PlayerStatus::Running;
-            inv.loot_items(&[
-                crate::inventory::ItemId::Clothing(ClothingItem::CrimsonBearcloak),
-                crate::inventory::ItemId::Clothing(ClothingItem::IronGauntlets),
-            ]);
+            inv.loot_items(
+                &[
+                    ItemId::new("crimson_bearcloak"),
+                    ItemId::new("iron_gauntlets"),
+                ],
+                &reg,
+            );
         }
         app.update();
 

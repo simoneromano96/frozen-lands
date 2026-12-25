@@ -1,18 +1,19 @@
-use super::{Direction, Player, PlayerStatus};
+use super::{CombatState, Direction, Player, PlayerStatus};
 use crate::{quest::ActiveDialog, world::LevelWalkability};
 use bevy::prelude::*;
 
 const BASE_MOVEMENT_SPEED: f32 = 8.0;
 const RUN_MULTIPLIER: f32 = 2.0;
+const BOW_DRAW_SPEED_MUL: f32 = 0.65;
 
 /// Basic WASD + Sprint player movement with soft axis-separated tile walkability collision
 pub fn move_player(
     keyboard_input: Res<ButtonInput<KeyCode>>,
     dialog: Option<Res<ActiveDialog>>,
     walkability: Option<Res<LevelWalkability>>,
-    mut players: Query<(&mut Player, &mut Transform)>,
+    mut players: Query<(&mut Player, &mut Transform, Option<&CombatState>)>,
 ) {
-    let Ok((mut player, mut transform)) = players.single_mut() else {
+    let Ok((mut player, mut transform, combat)) = players.single_mut() else {
         return;
     };
 
@@ -40,8 +41,16 @@ pub fn move_player(
     }
 
     let moving = delta != Vec2::ZERO;
-    let sprinting = moving && keyboard_input.pressed(KeyCode::ShiftLeft);
-    let speed = BASE_MOVEMENT_SPEED * if sprinting { RUN_MULTIPLIER } else { 1.0 };
+    let drawing = combat.is_some_and(|c| c.bow_drawing);
+    let sprinting = moving && !drawing && keyboard_input.pressed(KeyCode::ShiftLeft);
+    let speed = BASE_MOVEMENT_SPEED
+        * if sprinting {
+            RUN_MULTIPLIER
+        } else if drawing {
+            BOW_DRAW_SPEED_MUL
+        } else {
+            1.0
+        };
 
     player.status = if sprinting {
         PlayerStatus::Running

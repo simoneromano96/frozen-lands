@@ -162,8 +162,8 @@
                 (speaker: "Blacksmith Torvald", text: "Layer up wisely: base shirt, mid armor, outer coat, gloves, trousers, boots, and helm!"),
             ],
             rewards: [
-                Clothing(QuiltedDoublet),
-                Clothing(IronGauntlets),
+                "quilted_doublet",
+                "iron_gauntlets",
             ],
         ),
     ],

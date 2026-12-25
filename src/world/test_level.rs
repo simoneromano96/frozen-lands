@@ -2,7 +2,7 @@ use bevy::prelude::*;
 
 use super::{enemy, tilemap, AnimatedProp, LevelScoped, PropAssets};
 use crate::{
-    inventory::{Chest, ChestKind, ClothingItem, HandItem, ItemId},
+    inventory::{Chest, ChestKind, ItemId, ItemRegistry},
     player::{Attackable, TrainingDummy},
 };
 
@@ -41,24 +41,33 @@ pub(super) fn prepare_level(
     wolf_texture: Handle<Image>,
     layouts: &mut Assets<TextureAtlasLayout>,
     props: &PropAssets,
+    registry: &ItemRegistry,
 ) {
     tilemap::spawn_test_layer(commands, exterior_tiles.clone(), 0.0, ground);
     tilemap::spawn_test_layer(commands, exterior_tiles, 0.1, arena);
 
     // Weapons & Shields chest (all 6 hand items: 1H, 2H, shields, lantern)
     commands.spawn((
-        Sprite::from_atlas_image(
-            props.weapons_chest_image.clone(),
-            TextureAtlas {
-                layout: props.chest_layout.clone(),
-                index: 0,
-            },
-        ),
+        Sprite {
+            custom_size: Some(Vec2::splat(64.0)),
+            ..Sprite::from_atlas_image(
+                props.weapons_chest_image.clone(),
+                TextureAtlas {
+                    layout: props.chest_layout.clone(),
+                    index: 0,
+                },
+            )
+        },
         Transform::from_xyz(-110.0, 64.0, 1.5),
         Chest {
             kind: ChestKind::Weapons,
             label: "Weapons Chest".into(),
-            contents: HandItem::ALL.into_iter().map(ItemId::Hand).collect(),
+            contents: registry
+                .all_ids()
+                .iter()
+                .filter(|id| registry.hand_def(id).is_some())
+                .cloned()
+                .collect(),
             opened: false,
         },
         LevelScoped,
@@ -66,61 +75,79 @@ pub(super) fn prepare_level(
 
     // Clothing chest covering every wearable slot (Helmet, 3 Layers, Trousers, Gloves, Shoes)
     commands.spawn((
-        Sprite::from_atlas_image(
-            props.clothing_chest_image.clone(),
-            TextureAtlas {
-                layout: props.chest_layout.clone(),
-                index: 0,
-            },
-        ),
+        Sprite {
+            custom_size: Some(Vec2::splat(64.0)),
+            ..Sprite::from_atlas_image(
+                props.clothing_chest_image.clone(),
+                TextureAtlas {
+                    layout: props.chest_layout.clone(),
+                    index: 0,
+                },
+            )
+        },
         Transform::from_xyz(110.0, 64.0, 1.5),
         Chest {
             kind: ChestKind::Clothing,
             label: "Clothing Chest".into(),
-            contents: vec![
-                ItemId::Clothing(ClothingItem::WoolBaseShirt),
-                ItemId::Clothing(ClothingItem::QuiltedDoublet),
-                ItemId::Clothing(ClothingItem::ChainmailHauberk),
-                ItemId::Clothing(ClothingItem::FrostfurParka),
-                ItemId::Clothing(ClothingItem::CrimsonBearcloak),
-                ItemId::Clothing(ClothingItem::RangerGreaves),
-                ItemId::Clothing(ClothingItem::FurMittens),
-                ItemId::Clothing(ClothingItem::IronGauntlets),
-                ItemId::Clothing(ClothingItem::IronshodBoots),
-                ItemId::Clothing(ClothingItem::FrostScarf),
-                ItemId::Clothing(ClothingItem::WolfpeltHood),
-                ItemId::Clothing(ClothingItem::NordicSpangenhelm),
-            ],
+            contents: [
+                "wool_base_shirt",
+                "quilted_doublet",
+                "chainmail_hauberk",
+                "frostfur_parka",
+                "crimson_bearcloak",
+                "ranger_greaves",
+                "fur_mittens",
+                "iron_gauntlets",
+                "ironshod_boots",
+                "frost_scarf",
+                "wolfpelt_hood",
+                "nordic_spangenhelm",
+            ]
+            .into_iter()
+            .map(ItemId::new)
+            .collect(),
             opened: false,
         },
         LevelScoped,
     ));
 
     commands.spawn((
-        Sprite::from_image(props.weapon_rack.clone()),
+        Sprite {
+            custom_size: Some(Vec2::splat(64.0)),
+            ..Sprite::from_image(props.weapon_rack.clone())
+        },
         Transform::from_xyz(-172.0, 74.0, 1.4),
         LevelScoped,
     ));
     commands.spawn((
-        Sprite::from_image(props.training_dummy.clone()),
+        Sprite {
+            custom_size: Some(Vec2::splat(64.0)),
+            ..Sprite::from_image(props.training_dummy.clone())
+        },
         Transform::from_xyz(-172.0, 4.0, 1.45),
         Attackable,
         TrainingDummy::default(),
         LevelScoped,
     ));
     commands.spawn((
-        Sprite::from_image(props.outfit_stand.clone()),
+        Sprite {
+            custom_size: Some(Vec2::splat(64.0)),
+            ..Sprite::from_image(props.outfit_stand.clone())
+        },
         Transform::from_xyz(172.0, 74.0, 1.4),
         LevelScoped,
     ));
     commands.spawn((
-        Sprite::from_atlas_image(
-            props.crates_barrels.clone(),
-            TextureAtlas {
-                layout: props.two_col_layout.clone(),
-                index: 0,
-            },
-        ),
+        Sprite {
+            custom_size: Some(Vec2::splat(64.0)),
+            ..Sprite::from_atlas_image(
+                props.crates_barrels.clone(),
+                TextureAtlas {
+                    layout: props.two_col_layout.clone(),
+                    index: 0,
+                },
+            )
+        },
         Transform::from_xyz(172.0, 12.0, 1.4),
         LevelScoped,
     ));
@@ -132,13 +159,16 @@ pub(super) fn prepare_level(
         (190.0, -125.0),
     ] {
         commands.spawn((
-            Sprite::from_atlas_image(
-                props.brazier_image.clone(),
-                TextureAtlas {
-                    layout: props.brazier_layout.clone(),
-                    index: 0,
-                },
-            ),
+            Sprite {
+                custom_size: Some(Vec2::splat(64.0)),
+                ..Sprite::from_atlas_image(
+                    props.brazier_image.clone(),
+                    TextureAtlas {
+                        layout: props.brazier_layout.clone(),
+                        index: 0,
+                    },
+                )
+            },
             Transform::from_xyz(x, y, 1.45),
             AnimatedProp {
                 timer: Timer::from_seconds(0.14, TimerMode::Repeating),
@@ -163,13 +193,16 @@ pub(super) fn prepare_level(
             (props.crates_barrels.clone(), 1)
         };
         commands.spawn((
-            Sprite::from_atlas_image(
-                image,
-                TextureAtlas {
-                    layout: props.two_col_layout.clone(),
-                    index: frame,
-                },
-            ),
+            Sprite {
+                custom_size: Some(Vec2::splat(64.0)),
+                ..Sprite::from_atlas_image(
+                    image,
+                    TextureAtlas {
+                        layout: props.two_col_layout.clone(),
+                        index: frame,
+                    },
+                )
+            },
             Transform::from_xyz(x, y, 1.35),
             LevelScoped,
         ));
@@ -212,11 +245,12 @@ mod tests {
 
     #[test]
     fn arena_spawns_wolves_chests_props_and_ground() {
+        let reg = ItemRegistry::load_default();
         let mut app = App::new();
         app.init_resource::<Assets<TextureAtlasLayout>>()
             .add_systems(
                 Startup,
-                |mut commands: Commands, mut layouts: ResMut<Assets<TextureAtlasLayout>>| {
+                move |mut commands: Commands, mut layouts: ResMut<Assets<TextureAtlasLayout>>| {
                     let props = PropAssets::placeholder(&mut layouts);
                     prepare_level(
                         &mut commands,
@@ -224,6 +258,7 @@ mod tests {
                         Handle::default(),
                         &mut layouts,
                         &props,
+                        &reg,
                     );
                 },
             );
@@ -239,7 +274,7 @@ mod tests {
                 .resource::<Assets<TextureAtlasLayout>>()
                 .get(&atlas.layout)
                 .unwrap();
-            assert_eq!(layout.textures[1].min, UVec2::new(64, 0));
+            assert_eq!(layout.textures[1].min, UVec2::new(128, 0));
             assert!(transform.translation.truncate().length() > ATTACK_RANGE);
         }
 
@@ -250,7 +285,7 @@ mod tests {
             .iter()
             .find(|(c, _)| c.kind == ChestKind::Weapons)
             .unwrap();
-        assert_eq!(weapons.0.contents.len(), 6);
+        assert_eq!(weapons.0.contents.len(), 7);
         let clothing = chests
             .iter()
             .find(|(c, _)| c.kind == ChestKind::Clothing)
@@ -263,12 +298,15 @@ mod tests {
 
     #[test]
     fn clothing_chest_transfers_items_and_auto_equips_empty_slots() {
+        let reg = ItemRegistry::load_default();
+        let startup_reg = reg.clone();
         let mut app = App::new();
         app.init_resource::<Assets<TextureAtlasLayout>>()
             .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(reg.clone())
             .add_systems(
                 Startup,
-                |mut commands: Commands, mut layouts: ResMut<Assets<TextureAtlasLayout>>| {
+                move |mut commands: Commands, mut layouts: ResMut<Assets<TextureAtlasLayout>>| {
                     let props = PropAssets::placeholder(&mut layouts);
                     prepare_level(
                         &mut commands,
@@ -276,6 +314,7 @@ mod tests {
                         Handle::default(),
                         &mut layouts,
                         &props,
+                        &startup_reg,
                     );
                 },
             )
@@ -284,7 +323,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Player::new(&GameLevel::Test),
-                Inventory::starter(&GameLevel::Test),
+                Inventory::starter(&GameLevel::Test, &reg),
                 Transform::from_xyz(110.0, 20.0, 2.0),
             ))
             .id();
@@ -304,6 +343,7 @@ mod tests {
     fn wolves_chase_and_attack_without_harming_infinite_health() {
         let mut app = App::new();
         app.init_resource::<Time>()
+            .init_resource::<ItemRegistry>()
             .add_systems(Update, update_enemies);
         let player = app
             .world_mut()
@@ -349,14 +389,16 @@ mod tests {
 
     #[test]
     fn armor_reduces_enemy_damage_and_triggers_hurt_action() {
+        let reg = ItemRegistry::load_default();
         let mut app = App::new();
         app.init_resource::<Time>()
+            .insert_resource(reg.clone())
             .add_systems(Update, update_enemies);
         let player = app
             .world_mut()
             .spawn((
                 Player::new(&GameLevel::Ron("levels/intro.ron".into())),
-                Inventory::starter(&GameLevel::Ron("levels/intro.ron".into())),
+                Inventory::starter(&GameLevel::Ron("levels/intro.ron".into()), &reg),
                 Transform::default(),
             ))
             .id();
@@ -382,14 +424,30 @@ mod tests {
 
     #[test]
     fn attacked_wolf_is_removed_before_it_can_hit_player() {
+        let reg = ItemRegistry::load_default();
         let mut app = App::new();
         app.init_resource::<Time>()
-            .init_resource::<ButtonInput<KeyCode>>()
-            .add_systems(Update, (crate::player::attack, update_enemies).chain());
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<crate::player::CursorWorldPos>()
+            .init_resource::<crate::player::HoveredEnemy>()
+            .insert_resource(reg.clone())
+            .add_systems(
+                Update,
+                (
+                    crate::player::update_cursor_world_pos,
+                    crate::player::attack,
+                    update_enemies,
+                )
+                    .chain(),
+            );
+        let mut inv = Inventory::starter(&GameLevel::Test, &reg);
+        inv.loot_items(&[ItemId::new("ember_claymore")], &reg);
         let player = app
             .world_mut()
             .spawn((
                 Player::new(&GameLevel::Ron("levels/intro.ron".into())),
+                inv,
+                crate::player::CombatState::default(),
                 Transform::default(),
             ))
             .id();
@@ -402,15 +460,83 @@ mod tests {
                 Sprite::default(),
             ))
             .id();
+        // Point cursor directly on wolf and Left Click with Ember Claymore (52 DMG > 50 HP wolf!)
         app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Space);
+            .resource_mut::<crate::player::CursorWorldPos>()
+            .0 = Some(Vec2::new(0.0, -40.0));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
         app.world_mut()
             .resource_mut::<Time>()
             .advance_by(Duration::from_secs(1));
         app.update();
 
         assert!(app.world().get_entity(wolf).is_err());
+        assert_eq!(
+            app.world().get::<Player>(player).unwrap().health,
+            Health::Finite(100.0)
+        );
+    }
+
+    #[test]
+    fn right_click_parry_negates_damage_and_staggers_wolf() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<crate::player::CursorWorldPos>()
+            .init_resource::<ItemRegistry>()
+            .add_systems(
+                Update,
+                (crate::player::handle_parry_and_bow, update_enemies).chain(),
+            );
+        let player = app
+            .world_mut()
+            .spawn((
+                Player::new(&GameLevel::Ron("levels/intro.ron".into())),
+                crate::player::CombatState::default(),
+                Transform::default(),
+            ))
+            .id();
+        let wolf = app
+            .world_mut()
+            .spawn((
+                Enemy::default(),
+                Transform::from_xyz(ATTACK_RANGE, 0.0, 1.9),
+                Sprite::from_atlas_image(Handle::default(), TextureAtlas::default()),
+            ))
+            .id();
+
+        // Advance wolf windup close to attack
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(650));
+        app.update();
+
+        // Raise Right-Click parry right before wolf swings
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(150));
+        app.update();
+
+        // Wolf swung into parry: zero damage, wolf staggered!
+        assert_eq!(
+            app.world().get::<Player>(player).unwrap().health,
+            Health::Finite(100.0)
+        );
+        assert!(app.world().get::<Enemy>(wolf).unwrap().is_staggered());
+
+        // While staggered, another tick causes zero damage
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .reset_all();
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(800));
+        app.update();
         assert_eq!(
             app.world().get::<Player>(player).unwrap().health,
             Health::Finite(100.0)
