@@ -1,21 +1,19 @@
+mod enemy;
 mod level;
 mod test_level;
-mod world1;
+mod tilemap;
 
-use crate::GameLevel;
+use crate::{player::Player, GameLevel};
 use bevy::asset::{AssetApp, LoadState};
 use bevy::prelude::*;
 use bevy_ecs_tilemap::prelude::TilemapPlugin;
 
-use level::{LevelDefinition, LevelDefinitionLoader};
-
-const INTRO_LEVEL_PATH: &str = "levels/intro.ron";
+use level::{EntityKind, LevelDefinition, LevelDefinitionLoader};
 
 #[derive(Resource)]
 struct PendingWorldLevel {
     definition: Handle<LevelDefinition>,
-    farmland: Handle<Image>,
-    forest: Handle<Image>,
+    path: String,
 }
 
 #[derive(Resource)]
@@ -29,17 +27,18 @@ fn setup(
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     level: Res<GameLevel>,
 ) {
-    let farmland = asset_server.load("tiles/frostland_farmland_64x64.png");
-    match *level {
-        GameLevel::World => {
-            let forest = asset_server.load("tiles/frostland_forest_64x64.png");
+    match level.as_ref() {
+        GameLevel::Ron(path) => {
             commands.insert_resource(PendingWorldLevel {
-                definition: asset_server.load(INTRO_LEVEL_PATH),
-                farmland,
-                forest,
+                definition: asset_server.load(path.clone()),
+                path: path.clone(),
             });
         }
-        GameLevel::Test => test_level::prepare_level(&mut commands, farmland, &mut layouts),
+        GameLevel::Test => test_level::prepare_level(
+            &mut commands,
+            asset_server.load(enemy::WOLF_TEXTURE_PATH),
+            &mut layouts,
+        ),
     }
 }
 
@@ -47,6 +46,8 @@ fn setup_loaded_world(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     definitions: Res<Assets<LevelDefinition>>,
+    mut layouts: ResMut<Assets<TextureAtlasLayout>>,
+    mut player: Query<&mut Transform, With<Player>>,
     pending: Option<Res<PendingWorldLevel>>,
 ) {
     let Some(pending) = pending else {
@@ -54,12 +55,11 @@ fn setup_loaded_world(
     };
 
     if let Some(definition) = definitions.get(&pending.definition) {
-        world1::prepare_level(
-            &mut commands,
-            pending.farmland.clone(),
-            pending.forest.clone(),
-            definition,
+        info!(
+            "Loaded level '{}' from '{}' with metadata {:?}",
+            definition.title, pending.path, definition.metadata
         );
+        tilemap::render_level(&mut commands, &asset_server, definition);
         commands.spawn((
             Text::new(format!("{}\n{}", definition.title, definition.introduction)),
             Node {
@@ -72,12 +72,48 @@ fn setup_loaded_world(
             },
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
         ));
+        let wolf_layout = definition
+            .entities
+            .iter()
+            .any(|entity| matches!(entity.kind, EntityKind::Wolf))
+            .then(|| enemy::wolf_layout(&mut layouts));
+        let wolf_texture = wolf_layout
+            .as_ref()
+            .map(|_| asset_server.load(enemy::WOLF_TEXTURE_PATH));
+        for entity in &definition.entities {
+            let position = Vec3::new(
+                (entity.x as f32 + 0.5 - definition.size[0] as f32 / 2.0)
+                    * definition.tile_size[0] as f32,
+                (entity.y as f32 + 0.5 - definition.size[1] as f32 / 2.0)
+                    * definition.tile_size[1] as f32,
+                0.0,
+            );
+            match entity.kind {
+                EntityKind::PlayerSpawn => match player.single_mut() {
+                    Ok(mut transform) => {
+                        transform.translation.x = position.x;
+                        transform.translation.y = position.y;
+                    }
+                    Err(error) => error!("Unable to place level player spawn: {error}"),
+                },
+                EntityKind::Wolf => match (&wolf_texture, &wolf_layout) {
+                    (Some(texture), Some(layout)) => enemy::spawn_wolf(
+                        &mut commands,
+                        texture.clone(),
+                        layout.clone(),
+                        position.x,
+                        position.y,
+                    ),
+                    _ => error!("Unable to initialize wolf entity from level data"),
+                },
+            }
+        }
         commands.insert_resource(ActiveWorldLevel {
             _definition: pending.definition.clone(),
         });
         commands.remove_resource::<PendingWorldLevel>();
     } else if let LoadState::Failed(error) = asset_server.load_state(pending.definition.id()) {
-        error!("Failed to load level '{INTRO_LEVEL_PATH}': {error}");
+        error!("Failed to load level '{}': {error}", pending.path);
         commands.remove_resource::<PendingWorldLevel>();
     }
 }
@@ -94,7 +130,7 @@ impl Plugin for WorldPlugin {
                 Update,
                 (
                     setup_loaded_world,
-                    test_level::update_enemies.after(crate::player::attack),
+                    enemy::update_enemies.after(crate::player::attack),
                 ),
             );
     }
@@ -123,7 +159,7 @@ mod tests {
         let world = test_app.world_mut();
         let mut maps = world.query::<&TileStorage>();
         assert_eq!(maps.iter(world).count(), 2);
-        let mut enemies = world.query::<&test_level::Enemy>();
+        let mut enemies = world.query::<&enemy::Enemy>();
         assert_eq!(enemies.iter(world).count(), 4);
         assert!(world.get_resource::<PendingWorldLevel>().is_none());
 
@@ -134,9 +170,13 @@ mod tests {
             .init_asset::<TextureAtlasLayout>()
             .init_asset::<LevelDefinition>()
             .register_asset_loader(LevelDefinitionLoader)
-            .insert_resource(GameLevel::World)
+            .insert_resource(GameLevel::Ron("levels/intro.ron".into()))
             .add_systems(Startup, setup)
             .add_systems(Update, setup_loaded_world);
+        world_app.world_mut().spawn((
+            Player::new(&GameLevel::Ron("levels/intro.ron".into())),
+            Transform::default(),
+        ));
 
         for _ in 0..200 {
             world_app.update();
@@ -151,6 +191,12 @@ mod tests {
         let world = world_app.world_mut();
         let mut maps = world.query::<&TileStorage>();
         assert_eq!(maps.iter(world).count(), 5);
+        let mut wolves = world.query::<&enemy::Enemy>();
+        assert_eq!(wolves.iter(world).count(), 2);
+        let mut players = world.query_filtered::<&Transform, With<Player>>();
+        let player = players.single(world).unwrap();
+        assert_eq!(player.translation.x, 32.0);
+        assert_eq!(player.translation.y, -32.0);
         assert!(world.get_resource::<PendingWorldLevel>().is_none());
         assert!(world.get_resource::<ActiveWorldLevel>().is_some());
 
@@ -160,5 +206,7 @@ mod tests {
         let world = world_app.world_mut();
         let mut maps = world.query::<&TileStorage>();
         assert_eq!(maps.iter(world).count(), 5);
+        let mut wolves = world.query::<&enemy::Enemy>();
+        assert_eq!(wolves.iter(world).count(), 2);
     }
 }

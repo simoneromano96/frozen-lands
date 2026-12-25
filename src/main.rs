@@ -3,12 +3,41 @@ mod world;
 
 use bevy::{app::AppExit, prelude::*};
 use player::PlayerPlugin;
+use std::ffi::OsString;
 use world::WorldPlugin;
 
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Resource, Clone, Debug, PartialEq, Eq)]
 enum GameLevel {
-    World,
+    Ron(String),
     Test,
+}
+
+fn select_level(args: impl Iterator<Item = OsString>) -> Result<GameLevel, String> {
+    let mut args = args.peekable();
+    let mut selected = None;
+
+    while let Some(argument) = args.next() {
+        match argument.to_str() {
+            Some("--test-level") => {
+                if selected.replace(GameLevel::Test).is_some() {
+                    return Err("choose either --test-level or --level, not both".into());
+                }
+            }
+            Some("--level") => {
+                if selected.is_some() {
+                    return Err("choose either --test-level or --level, not both".into());
+                }
+                let path = args
+                    .next()
+                    .and_then(|value| value.into_string().ok())
+                    .ok_or_else(|| "--level requires a UTF-8 asset path".to_string())?;
+                selected = Some(GameLevel::Ron(path));
+            }
+            _ => {}
+        }
+    }
+
+    Ok(selected.unwrap_or_else(|| GameLevel::Ron("levels/intro.ron".into())))
 }
 
 fn setup_camera(mut commands: Commands) {
@@ -22,10 +51,12 @@ fn exit_on_escape(keyboard: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<A
 }
 
 fn main() {
-    let level = if std::env::args_os().skip(1).any(|arg| arg == "--test-level") {
-        GameLevel::Test
-    } else {
-        GameLevel::World
+    let level = match select_level(std::env::args_os().skip(1)) {
+        Ok(level) => level,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
     };
 
     App::new()
@@ -35,4 +66,35 @@ fn main() {
         .add_systems(Startup, setup_camera)
         .add_systems(Update, exit_on_escape)
         .run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selects_external_levels_or_the_hard_coded_test_arena() {
+        assert_eq!(
+            select_level(
+                ["--level", "levels/custom.ron"]
+                    .into_iter()
+                    .map(OsString::from)
+            ),
+            Ok(GameLevel::Ron("levels/custom.ron".into()))
+        );
+        assert_eq!(
+            select_level(["--test-level"].into_iter().map(OsString::from)),
+            Ok(GameLevel::Test)
+        );
+        assert_eq!(
+            select_level(std::iter::empty()),
+            Ok(GameLevel::Ron("levels/intro.ron".into()))
+        );
+        assert!(select_level(
+            ["--level", "levels/custom.ron", "--test-level"]
+                .into_iter()
+                .map(OsString::from)
+        )
+        .is_err());
+    }
 }

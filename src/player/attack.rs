@@ -155,7 +155,7 @@ mod tests {
         app.init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<Time>()
             .add_systems(Update, (attack, expire_effects).chain());
-        let mut player = Player::new(GameLevel::Test);
+        let mut player = Player::new(&GameLevel::Test);
         player.direction = Direction::Right;
         app.world_mut().spawn((player, Transform::default()));
         let target = app

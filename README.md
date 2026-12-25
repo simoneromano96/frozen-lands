@@ -16,19 +16,23 @@ you face (nearby enemies can be hit from any side), and press Escape to quit.
 The camera follows the player through a snowbound campsite, frozen fields, and
 frosted forest, with a road crossing an icy river.
 
-Run the enemy test arena with:
+Run a RON level by asset path, or use the hard-coded enemy test arena:
 
 ```sh
+cargo run -- --level levels/intro.ron
 cargo run -- --test-level
 ```
 
-Wolves chase and attack the player in this arena, where player health is infinite.
-Hit a nearby wolf with an attack to defeat it.
+RON files under `assets/levels` define map dimensions and tile size, arbitrary
+tile layers (texture path, depth, optional fill tile, and explicit tile
+placements or rectangular fills), metadata, and supported entity placements
+such as the player spawn and wolves. Tile indices refer to the row-major grid
+of the named texture using the level's tile size. The level file is loaded and
+parsed once at startup; `--level` paths are relative to the asset root. The
+test arena remains hard-coded, and player health is infinite there.
 
-The normal world is described in `assets/levels/intro.ron` and parsed once when
-the game starts. Level definitions use typed RON fields for map regions,
-tree groups, and decorations; atlas tile indices remain in Rust. The test arena
-remains hard-coded.
+The normal world is described in `assets/levels/intro.ron`. Add another RON
+level and select it with `--level levels/your-level.ron`.
 
 For standalone builds, place the `assets` directory next to the executable,
 or set `BEVY_ASSET_ROOT` to the directory containing `assets`.
