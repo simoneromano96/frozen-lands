@@ -43,11 +43,33 @@ metadata:
   - Layers contain **garment pixels only** (no ground shadow). They must stay transparent wherever lower renders should show: parted coat fronts reveal inner layers, base/mid/outer layers never cover legs or head, trousers/shoes never overwrite upper wear.
   - `head_scarf` and `head_hood` occupy the Helmet slot. `head_helm` keeps the nasal guard on front/side rows and hides it on `Up/UpLeft/UpRight`. `head_hood` hides hair, adds shoulder pelt on back rows, and covers stray base hair with a fur cap.
   - Inventory paper-doll preview uses frame index 0 of each sheet.
-- **Props** (`assets/props/`): 512×512 per frame; two-frame sheets are 1024×512 side by side (frame 0 left, frame 1 right).
-- **Character proportions**: player frame renders at 216×216 world units (~183 visible height, `PLAYER_FOOT_OFFSET = 96`, `PLAYER_ART_SCALE = 3.0` relative to the original 72px frame); NPC frames render at 160×160 (~153 visible height, foot offset 72, quest marker 48px font at y≈98). Clothing layers share `PLAYER_SPRITE_SIZE`; hand weapons, swing/parry/projectile/hit FX, and bow charge bar scale via `PLAYER_ART_SCALE`; keep Y-sort foot offsets and player-relative effect offsets in sync when resizing.
+- **Props** (`assets/props/`): 512×512 per frame; two-frame sheets are 1024×512 side by side (frame 0 left, frame 1 right). World chests (`weapons_chest` / `clothing_chest` frames) render at 112×112 units (`CHEST_SPRITE_SIZE`, foot offset `CHEST_SPRITE_SIZE * 0.375 = 42`) in both painted levels (`spawn_level_chest`) and test-level chests; chest interaction range stays `CHEST_INTERACT_RANGE = 84`.
+- **Character proportions**: player frame renders at 240×240 world units (~189 visible height, `PLAYER_FOOT_OFFSET = PLAYER_SPRITE_SIZE * 4/9 ≈ 106.7`, `PLAYER_ART_SCALE = 3.33` relative to the original 72px frame); NPC frames render at 190×190 (~172 visible height, foot offset `NPC_SPRITE_SIZE * 0.45 ≈ 85.5`, quest marker 57px font at y≈113). Clothing layers share `PLAYER_SPRITE_SIZE`; hand weapons, swing/parry/projectile/hit FX, and bow charge bar scale via `PLAYER_ART_SCALE`; keep Y-sort foot offsets and player-relative effect offsets in sync when resizing. Longhouse NPC anchors: Torvald `(1202.0, 600.0)` on the forge slab edge between the forge mouth and anvil, Maeve `(420.0, 580.0)` beside the potion table's right/front corner; both verified walkable with the 14px footprint (clearance 16 / 33).
 - **Art generation pipeline (not committed; lived in `/tmp/opencode/pipeline`)**: generated per-direction loco/action grids with an image model, sliced and normalized with Python/PIL + numpy/scipy, then built clothing layers by editing 6×3 base contact sheets and extracting garment pixels against the base frames with semantic zone masks. `github-copilot/gpt-image-2.5-flare` was primary; after its monthly quota ran out, `openrouter/openai/gpt-image-2.6-flare` was the working fallback (`opencode/*` image models fail with invalid credential; `openrouter/google/gemini-nano-banana-3` works but rejects 2:1 aspect). `art_references/` is git-ignored.
 
 ## 3. Decision & Change Log (newest first — add new entries directly below this line)
+
+### 2026-12-25 — Forge/table NPC anchors and larger chests
+
+- **Task**: Torvald still stood below the anvil rather than between the anvil and the forge; Maeve still read a step away from the potion table; all world chests looked tiny next to the scaled characters.
+- **Decisions**
+  - Moved Torvald `(1240.0, 622.0)` → `(1202.0, 600.0)` (left/front of the anvil on the forge slab edge, between forge mouth and anvil; 9-point footprint clearance 16px) and Maeve `(340.0, 604.0)` → `(420.0, 580.0)` (beside the potion table's right/front corner, overlapping the tabletop edge instead of standing below it; clearance 33px). Both anchors verified with the existing 14px walk footprint and previewed with props/chests composited over the background.
+  - Added shared `CHEST_SPRITE_SIZE = 112.0` and derived `CHEST_FOOT_OFFSET = size * 0.375 = 42.0` in `world/mod.rs`; applied to `spawn_level_chest` (all painted-level chests) and the two test-level chest spawns via the shared constant. Chests grow 64→112 world units (1.75× linear, ~99×80 visible pixels) while interaction range stays 84.
+  - Left crates/barrels/racks/stands and enemy wolves at their existing 64/68-unit sizes; only chests were requested.
+- **Files changed**: `assets/levels/longhouse_interior.ron`; `src/world/mod.rs`; `src/world/test_level.rs`; `AGENTS.md`.
+- **Verification**: `cargo fmt`; `cargo test` → 44 passed, 0 failed (includes interior NPC/chest walkability and level transition tests); `cargo clippy --all-targets -- -D warnings` clean; composited previews over `hearthstead_longhouse_bg.png` with chests at 110/112/128 and Torvald/Maeve candidate anchors.
+- **Caveats / follow-ups**: Longhouse Armory Chest remains at `(983.0, 702.7)` while Torvald's dialogue mentions it being "just south of my anvil"; adjust wording/anchor later if desired. Larger chests may slightly overlap neighboring props if new chests are placed near them; keep ~56px half-width in mind.
+
+### 2026-12-25 — Longhouse NPC placement and larger character proportions
+
+- **Task**: Blacksmith Torvald stood too far left of the forge/anvil, Healer Maeve stood off to the right of the potion table, and both NPCs still read too small against the painted longhouse; Cassian also needed to remain visibly larger than NPCs.
+- **Decisions**
+  - Moved Torvald from `(1136.6, 622.1)` to `(1240.0, 622.0)` (in front of the anvil/forge, 9-point walk footprint clearance 21px) and Maeve from `(399.4, 633.6)` to `(340.0, 604.0)` (centered in front of the potion table, clearance 21px).
+  - Increased NPC frame size 160→**190** world units (visible body ≈172 units, foot offset `0.45 × size` ≈85.5, quest marker font 48→57px, marker y auto-follows frame half +18). Increased Cassian 216→**240** world units (visible body ≈189 units, `PLAYER_FOOT_OFFSET = size × 4/9` ≈106.7, `PLAYER_ART_SCALE = 3.33`) so the hero stays ~10% taller than NPCs while both groups fit the painted furniture and forge/table scale.
+  - Derived NPC foot offset and quest-marker y from `NPC_SPRITE_SIZE` to avoid stale constants on future resizes.
+- **Files changed**: `assets/levels/longhouse_interior.ron`; `src/world/mod.rs`; `src/player/mod.rs`; `AGENTS.md`.
+- **Verification**: `cargo fmt`; `cargo test` → 44 passed, 0 failed (includes interior NPC footprint walkability and level transition tests); `cargo clippy --all-targets -- -D warnings` clean; Python composites over `hearthstead_longhouse_bg.png` checked for new anchors and 190/200/240 size combinations.
+- **Caveats / follow-ups**: Dialogue still says the Hall Armory Chest is "just south of my anvil" although the chest remains at `(983.0, 702.7)`; adjust text or chest anchor if that mismatch becomes noticeable. Wolves/props remain at existing sizes; unrelated working-tree asset edits (`head_hood.png`, bridge foreground PNGs) left untouched.
 
 ### 2026-12-25 — Character proportions: painted-scene scale and larger Cassian
 
