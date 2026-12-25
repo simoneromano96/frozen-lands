@@ -7,7 +7,7 @@ use crate::inventory::{Inventory, InventoryUiState, ItemId, ItemRegistry};
 use crate::quest::{ActiveDialog, QuestJournal};
 use crate::world::{y_sort_z, Enemy, SCENE_TOP_OVERLAY_Z};
 
-use super::{Direction, Player};
+use super::{Direction, Player, PLAYER_ART_SCALE, PLAYER_FOOT_OFFSET, PLAYER_SPRITE_SIZE};
 
 pub const ENEMY_CURSOR_HIT_RADIUS: f32 = 42.0;
 pub const PARRY_WINDOW_SECS: f32 = 0.35;
@@ -114,9 +114,12 @@ pub(crate) fn vec_from_direction(d: Direction) -> Vec2 {
 }
 
 pub(crate) fn spawn_hit_effect(commands: &mut Commands, position: Vec2, color: Color) {
-    let z = y_sort_z(position.y - 28.0) + 0.02;
+    let z = y_sort_z(position.y - PLAYER_FOOT_OFFSET) + 0.02;
     commands.spawn((
-        Sprite::from_color(Color::srgba(1.0, 0.98, 0.82, 0.95), Vec2::splat(18.0)),
+        Sprite::from_color(
+            Color::srgba(1.0, 0.98, 0.82, 0.95),
+            Vec2::splat(18.0 * PLAYER_ART_SCALE),
+        ),
         Transform::from_xyz(position.x, position.y, z),
         HitSpark {
             timer: Timer::from_seconds(0.18, TimerMode::Once),
@@ -128,12 +131,12 @@ pub(crate) fn spawn_hit_effect(commands: &mut Commands, position: Vec2, color: C
     for index in 0..8 {
         let angle = std::f32::consts::TAU * index as f32 / 8.0;
         commands.spawn((
-            Sprite::from_color(color, Vec2::new(4.0, 11.0)),
+            Sprite::from_color(color, Vec2::new(4.0 * PLAYER_ART_SCALE, 11.0 * PLAYER_ART_SCALE)),
             Transform::from_xyz(position.x, position.y, z)
                 .with_rotation(Quat::from_rotation_z(angle)),
             HitSpark {
                 timer: Timer::from_seconds(0.24, TimerMode::Once),
-                velocity: Vec2::from_angle(angle) * 75.0,
+                velocity: Vec2::from_angle(angle) * (75.0 * PLAYER_ART_SCALE),
                 color,
             },
         ));
@@ -156,7 +159,7 @@ pub(crate) fn spawn_projectile(
         ProjectileKind::Arrow => Vec2::new(26.0, 5.0),
         ProjectileKind::FrostBolt => Vec2::new(20.0, 9.0),
         ProjectileKind::HearthSpark => Vec2::new(18.0, 12.0),
-    };
+    } * PLAYER_ART_SCALE;
     let lifetime_secs = match kind {
         ProjectileKind::Arrow => 0.95,
         ProjectileKind::FrostBolt => 1.10,
@@ -165,9 +168,9 @@ pub(crate) fn spawn_projectile(
     commands.spawn((
         Sprite::from_color(color, size),
         Transform::from_xyz(
-            origin.x + dir.x * 20.0,
-            origin.y + dir.y * 20.0,
-            y_sort_z(origin.y - 32.0) + 0.03,
+            origin.x + dir.x * 20.0 * PLAYER_ART_SCALE,
+            origin.y + dir.y * 20.0 * PLAYER_ART_SCALE,
+            y_sort_z(origin.y - PLAYER_FOOT_OFFSET) + 0.03,
         )
         .with_rotation(Quat::from_rotation_z(angle)),
         PlayerProjectile {
@@ -234,7 +237,10 @@ pub(crate) fn setup_combat_visuals(mut commands: Commands) {
     // Compact charge bar drawn right above Cassian while holding RMB to draw a bow
     commands.spawn((
         BowChargeBar,
-        Sprite::from_color(Color::srgba(0.58, 0.90, 1.0, 0.92), Vec2::new(48.0, 6.0)),
+        Sprite::from_color(
+            Color::srgba(0.58, 0.90, 1.0, 0.92),
+            Vec2::new(48.0 * PLAYER_ART_SCALE, 6.0 * PLAYER_ART_SCALE),
+        ),
         Transform::from_xyz(0.0, 0.0, SCENE_TOP_OVERLAY_Z),
         Visibility::Hidden,
     ));
@@ -357,11 +363,14 @@ pub(crate) fn handle_parry_and_bow(
             let norm = dir.normalize_or(Vec2::X);
             let angle = norm.y.atan2(norm.x);
             commands.spawn((
-                Sprite::from_color(Color::srgba(1.0, 0.90, 0.46, 0.78), Vec2::new(10.0, 52.0)),
+                Sprite::from_color(
+                    Color::srgba(1.0, 0.90, 0.46, 0.78),
+                    Vec2::new(10.0 * PLAYER_ART_SCALE, 52.0 * PLAYER_ART_SCALE),
+                ),
                 Transform::from_xyz(
-                    origin.x + norm.x * 26.0,
-                    origin.y + norm.y * 26.0,
-                    y_sort_z(origin.y - 32.0) + 0.04,
+                    origin.x + norm.x * 26.0 * PLAYER_ART_SCALE,
+                    origin.y + norm.y * 26.0 * PLAYER_ART_SCALE,
+                    y_sort_z(origin.y - PLAYER_FOOT_OFFSET) + 0.04,
                 )
                 .with_rotation(Quat::from_rotation_z(angle)),
                 ParryEffect {
@@ -480,25 +489,31 @@ pub(crate) fn attack(
     let facing_angle = direction.y.atan2(direction.x);
     let half_arc = stats.swing_arc * 0.5;
     let swing_start = Vec2::from_angle(facing_angle - half_arc);
-    let position = origin + swing_start * 22.0;
+    let position = origin + swing_start * (22.0 * PLAYER_ART_SCALE);
     let sprite = match (&active_weapon, assets.as_deref()) {
         (Some(id), Some(assets)) => match assets.weapon_sprites.get(id) {
             Some(handle) => {
                 let mut s = Sprite::from_image(handle.clone());
-                s.custom_size = Some(Vec2::splat(stats.sprite_size));
+                s.custom_size = Some(Vec2::splat(stats.sprite_size * PLAYER_ART_SCALE));
                 s
             },
-            None => Sprite::from_color(stats.spark_color, Vec2::new(stats.sprite_size, 8.0)),
+            None => Sprite::from_color(
+                stats.spark_color,
+                Vec2::new(stats.sprite_size * PLAYER_ART_SCALE, 8.0 * PLAYER_ART_SCALE),
+            ),
         },
-        (Some(_), None) => Sprite::from_color(stats.spark_color, Vec2::new(stats.sprite_size, 8.0)),
+        (Some(_), None) => Sprite::from_color(
+            stats.spark_color,
+            Vec2::new(stats.sprite_size * PLAYER_ART_SCALE, 8.0 * PLAYER_ART_SCALE),
+        ),
         (None, _) => Sprite::from_color(
             Color::srgba(0.84, 0.94, 1.0, 0.72),
-            Vec2::new(stats.sprite_size, 10.0),
+            Vec2::new(stats.sprite_size * PLAYER_ART_SCALE, 10.0 * PLAYER_ART_SCALE),
         ),
     };
     commands.spawn((
         sprite,
-        Transform::from_xyz(position.x, position.y, y_sort_z(origin.y - 32.0) + 0.02)
+        Transform::from_xyz(position.x, position.y, y_sort_z(origin.y - PLAYER_FOOT_OFFSET) + 0.02)
             .with_rotation(Quat::from_rotation_z(
                 facing_angle - std::f32::consts::FRAC_PI_4 - half_arc,
             )),
@@ -600,8 +615,12 @@ pub(crate) fn update_target_reticle(
         if let Ok((player_tf, combat)) = players.single() {
             if combat.bow_drawing {
                 let p = player_tf.translation.truncate();
-                tf.translation = Vec3::new(p.x, p.y + 44.0, SCENE_TOP_OVERLAY_Z);
-                sprite.custom_size = Some(Vec2::new(8.0 + 44.0 * combat.bow_charge, 6.0));
+                tf.translation =
+                    Vec3::new(p.x, p.y + PLAYER_SPRITE_SIZE * 0.5 + 8.0, SCENE_TOP_OVERLAY_Z);
+                sprite.custom_size = Some(Vec2::new(
+                    (8.0 + 44.0 * combat.bow_charge) * PLAYER_ART_SCALE,
+                    6.0 * PLAYER_ART_SCALE,
+                ));
                 sprite.color = if combat.bow_charge >= 0.98 {
                     Color::srgba(1.0, 0.88, 0.36, 0.96)
                 } else {
@@ -639,9 +658,10 @@ pub(super) fn expire_effects(
         let progress = effect.timer.fraction();
         let swing = (progress - 0.5) * effect.swing_arc;
         let facing_angle = effect.direction.y.atan2(effect.direction.x);
-        let offset = Vec2::from_angle(facing_angle + swing) * (22.0 + 10.0 * progress);
+        let offset =
+            Vec2::from_angle(facing_angle + swing) * ((22.0 + 10.0 * progress) * PLAYER_ART_SCALE);
         transform.translation =
-            (effect.origin + offset).extend(y_sort_z(effect.origin.y - 32.0) + 0.02);
+            (effect.origin + offset).extend(y_sort_z(effect.origin.y - PLAYER_FOOT_OFFSET) + 0.02);
         transform.rotation =
             Quat::from_rotation_z(facing_angle - std::f32::consts::FRAC_PI_4 + swing);
         let scale = 0.85 + (1.0 - (progress * 2.0 - 1.0).abs()) * 0.3;
@@ -656,8 +676,8 @@ pub(super) fn expire_effects(
         let finished = parry.timer.tick(time.delta()).just_finished();
         let progress = parry.timer.fraction();
         if let Some(p) = player_pos {
-            transform.translation =
-                (p + parry.direction * 26.0).extend(y_sort_z(p.y - 32.0) + 0.04);
+            transform.translation = (p + parry.direction * (26.0 * PLAYER_ART_SCALE))
+                .extend(y_sort_z(p.y - PLAYER_FOOT_OFFSET) + 0.04);
         }
         sprite.color = Color::srgba(1.0, 0.90, 0.46, (1.0 - progress) * 0.82);
         if finished {

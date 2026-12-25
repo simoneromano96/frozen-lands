@@ -26,6 +26,14 @@ pub const HERO_NAME: &str = "Cassian";
 pub const HERO_ATLAS_COLUMNS: u32 = 18;
 pub const HERO_ATLAS_ROWS: u32 = 8;
 pub const HERO_FRAME_SIZE: u32 = 256;
+/// World-space size of Cassian's 256px sprite frame, giving a visible body
+/// height of roughly 189 world units so the hero reads larger than NPCs and
+/// matches the painted scene props.
+pub const PLAYER_SPRITE_SIZE: f32 = 240.0;
+/// World-space distance from Cassian's sprite center down to his feet.
+pub const PLAYER_FOOT_OFFSET: f32 = PLAYER_SPRITE_SIZE * 4.0 / 9.0;
+/// Scale for hand and combat visuals authored against the original 72px frame.
+pub(crate) const PLAYER_ART_SCALE: f32 = PLAYER_SPRITE_SIZE / 72.0;
 
 #[derive(Debug, PartialEq)]
 pub enum Health {
@@ -471,21 +479,25 @@ pub(crate) fn sync_hand_layers(
 
         let (mut pos, mut rot, flip_x) =
             hand_pose_for_direction(layer.0, player.direction, is_bow, is_shield);
-        pos.y += bob_y;
+        pos.x *= PLAYER_ART_SCALE;
+        pos.y *= PLAYER_ART_SCALE;
+        pos.y += bob_y * PLAYER_ART_SCALE;
         if layer.0 == HandSlot::MainHand {
             rot += swing_rot * if flip_x { -1.0 } else { 1.0 };
             if matches!(player.action, Some(PlayerAction::Attack(_))) {
                 let d = player.direction.as_vec();
-                pos.x += d.x * 7.0;
-                pos.y += d.y * 5.0;
+                pos.x += d.x * 7.0 * PLAYER_ART_SCALE;
+                pos.y += d.y * 5.0 * PLAYER_ART_SCALE;
             }
         }
         if matches!(player.status, PlayerStatus::Walking | PlayerStatus::Running) {
-            let swing_x = phase.cos() * if layer.0 == HandSlot::MainHand { 1.4 } else { -1.2 };
+            let swing_x = phase.cos()
+                * if layer.0 == HandSlot::MainHand { 1.4 } else { -1.2 }
+                * PLAYER_ART_SCALE;
             pos.x += swing_x;
         }
 
-        let size = if is_shield {
+        let base_size = if is_shield {
             38.0
         } else if is_lantern {
             28.0
@@ -496,6 +508,7 @@ pub(crate) fn sync_hand_layers(
         } else {
             36.0
         };
+        let size = base_size * PLAYER_ART_SCALE;
 
         if let Some(handle) = attack_assets
             .as_ref()
@@ -622,14 +635,14 @@ fn setup(
     let player_entity = commands
         .spawn((
             Sprite {
-                custom_size: Some(Vec2::splat(72.0)),
+                custom_size: Some(Vec2::splat(PLAYER_SPRITE_SIZE)),
                 ..Sprite::from_atlas_image(
                     base_sheet.clone(),
                     TextureAtlas { layout: atlas_layout.clone(), index: 0 },
                 )
             },
             Transform::from_xyz(0.0, 0.0, 2.0),
-            YSorted { foot_offset: 32.0 },
+            YSorted { foot_offset: PLAYER_FOOT_OFFSET },
             player,
             CombatState::default(),
             inventory.clone(),
@@ -652,7 +665,7 @@ fn setup(
             ChildOf(player_entity),
             ClothingLayerSprite(slot),
             Sprite {
-                custom_size: Some(Vec2::splat(72.0)),
+                custom_size: Some(Vec2::splat(PLAYER_SPRITE_SIZE)),
                 ..Sprite::from_atlas_image(
                     initial_image,
                     TextureAtlas { layout: atlas_layout.clone(), index: 0 },
@@ -667,7 +680,7 @@ fn setup(
         commands.spawn((
             ChildOf(player_entity),
             HandLayerSprite(slot),
-            Sprite { custom_size: Some(Vec2::splat(36.0)), ..default() },
+            Sprite { custom_size: Some(Vec2::splat(36.0 * PLAYER_ART_SCALE)), ..default() },
             Transform::from_xyz(0.0, 0.0, 0.09),
             Visibility::Hidden,
         ));

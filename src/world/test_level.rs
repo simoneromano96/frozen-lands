@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use super::{enemy, tilemap, AnimatedProp, LevelScoped, PropAssets};
+use super::{enemy, tilemap, AnimatedProp, LevelScoped, PropAssets, CHEST_SPRITE_SIZE};
 use crate::{
     inventory::{Chest, ChestKind, ItemId, ItemRegistry},
     player::{Attackable, TrainingDummy},
@@ -48,7 +48,7 @@ pub(super) fn prepare_level(
     // Weapons & Shields chest (all 6 hand items: 1H, 2H, shields, lantern)
     commands.spawn((
         Sprite {
-            custom_size: Some(Vec2::splat(64.0)),
+            custom_size: Some(Vec2::splat(CHEST_SPRITE_SIZE)),
             ..Sprite::from_atlas_image(
                 props.weapons_chest_image.clone(),
                 TextureAtlas { layout: props.chest_layout.clone(), index: 0 },
@@ -72,7 +72,7 @@ pub(super) fn prepare_level(
     // Clothing chest covering every wearable slot (Helmet, 3 Layers, Trousers, Gloves, Shoes)
     commands.spawn((
         Sprite {
-            custom_size: Some(Vec2::splat(64.0)),
+            custom_size: Some(Vec2::splat(CHEST_SPRITE_SIZE)),
             ..Sprite::from_atlas_image(
                 props.clothing_chest_image.clone(),
                 TextureAtlas { layout: props.chest_layout.clone(), index: 0 },

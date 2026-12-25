@@ -33,6 +33,9 @@ fn item_ids(names: &[&str]) -> Vec<ItemId> {
     names.iter().map(|name| ItemId::new(*name)).collect()
 }
 
+pub(crate) const CHEST_SPRITE_SIZE: f32 = 112.0;
+const CHEST_FOOT_OFFSET: f32 = CHEST_SPRITE_SIZE * 0.375;
+
 fn spawn_level_chest(
     commands: &mut Commands,
     props: &PropAssets,
@@ -47,14 +50,14 @@ fn spawn_level_chest(
     };
     commands.spawn((
         Sprite {
-            custom_size: Some(Vec2::splat(64.0)),
+            custom_size: Some(Vec2::splat(CHEST_SPRITE_SIZE)),
             ..Sprite::from_atlas_image(
                 image,
                 TextureAtlas { layout: props.chest_layout.clone(), index: 0 },
             )
         },
         Transform::from_xyz(pos.x, pos.y, 1.5),
-        YSorted { foot_offset: 24.0 },
+        YSorted { foot_offset: CHEST_FOOT_OFFSET },
         Chest { kind, label, contents, opened: false },
         LevelScoped,
     ));
@@ -62,6 +65,12 @@ fn spawn_level_chest(
 
 pub(crate) const PORTAL_INTERACT_RANGE: f32 = 76.0;
 const PLAYER_FOOTPRINT_RADIUS: f32 = 14.0;
+/// World-space size of NPC portraits; their visible bodies fill ~90% of the
+/// 512px frame, giving ~172-unit visible height beneath Cassian's ~189 units.
+const NPC_SPRITE_SIZE: f32 = 190.0;
+const NPC_FOOT_OFFSET: f32 = NPC_SPRITE_SIZE * 0.45;
+const NPC_QUEST_MARKER_Y: f32 = NPC_SPRITE_SIZE * 0.5 + 18.0;
+const NPC_QUEST_MARKER_FONT_SIZE: f32 = 57.0;
 
 #[derive(Component)]
 pub(crate) struct LevelScoped;
@@ -953,11 +962,11 @@ fn setup_loaded_world(
         let npc_entity = commands
             .spawn((
                 Sprite {
-                    custom_size: Some(Vec2::splat(72.0)),
+                    custom_size: Some(Vec2::splat(NPC_SPRITE_SIZE)),
                     ..Sprite::from_image(asset_server.load(npc_def.appearance.texture_path()))
                 },
                 Transform::from_xyz(pos.x, pos.y, 1.9),
-                YSorted { foot_offset: 32.0 },
+                YSorted { foot_offset: NPC_FOOT_OFFSET },
                 Npc {
                     id: npc_def.id.clone(),
                     name: npc_def.name.clone(),
@@ -977,9 +986,9 @@ fn setup_loaded_world(
             ChildOf(npc_entity),
             NpcQuestMarker(npc_def.id.clone()),
             Text2d::new("!"),
-            TextFont::from_font_size(24.0),
+            TextFont::from_font_size(NPC_QUEST_MARKER_FONT_SIZE),
             TextColor(Color::srgb(0.46, 0.94, 1.0)),
-            Transform::from_xyz(0.0, 44.0, 1.2),
+            Transform::from_xyz(0.0, NPC_QUEST_MARKER_Y, 1.2),
             Visibility::Hidden,
             LevelScoped,
         ));
