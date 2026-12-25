@@ -4,9 +4,12 @@ mod movement;
 use std::collections::HashMap;
 use std::time::Duration;
 
+use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 
-use crate::inventory::{ClothingItem, ClothingSlot, HandItem, Inventory};
+use crate::inventory::{ClothingSlot, Inventory, ItemId, ItemRegistry};
+use crate::world::{LevelWalkability, YSorted};
 use crate::GameLevel;
 
 pub(crate) use attack::{
@@ -63,17 +66,55 @@ pub enum PlayerStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
     Down,
+    DownLeft,
     Left,
-    Right,
+    UpLeft,
     Up,
+    UpRight,
+    Right,
+    DownRight,
 }
 
 impl Direction {
+    pub(crate) fn from_vec(v: Vec2) -> Self {
+        if v.length_squared() <= 1e-6 {
+            return Self::Down;
+        }
+        // Quantize angle into 8 equal 45-degree sectors centered on cardinals & diagonals
+        let angle = v.y.atan2(v.x);
+        let sector = (angle / std::f32::consts::FRAC_PI_4).round() as i32;
+        match sector.rem_euclid(8) {
+            0 => Self::Right,
+            1 => Self::UpRight,
+            2 => Self::Up,
+            3 => Self::UpLeft,
+            4 => Self::Left,
+            5 => Self::DownLeft,
+            6 => Self::Down,
+            7 => Self::DownRight,
+            _ => Self::Down,
+        }
+    }
+
+    pub(crate) fn as_vec(self) -> Vec2 {
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        match self {
+            Self::Down => Vec2::new(0.0, -1.0),
+            Self::DownLeft => Vec2::new(-d, -d),
+            Self::Left => Vec2::new(-1.0, 0.0),
+            Self::UpLeft => Vec2::new(-d, d),
+            Self::Up => Vec2::new(0.0, 1.0),
+            Self::UpRight => Vec2::new(d, d),
+            Self::Right => Vec2::new(1.0, 0.0),
+            Self::DownRight => Vec2::new(d, -d),
+        }
+    }
+
     const fn atlas_row(self) -> usize {
         match self {
             Self::Down => 0,
-            Self::Left => 1,
-            Self::Right => 2,
+            Self::Left | Self::DownLeft | Self::UpLeft => 1,
+            Self::Right | Self::DownRight | Self::UpRight => 2,
             Self::Up => 3,
         }
     }
@@ -188,7 +229,7 @@ pub struct ClothingLayerSprite(pub ClothingSlot);
 pub struct HeroVisualAssets {
     pub base_sheet: Handle<Image>,
     pub atlas_layout: Handle<TextureAtlasLayout>,
-    pub clothing_sheets: HashMap<ClothingItem, Handle<Image>>,
+    pub clothing_sheets: HashMap<ItemId, Handle<Image>>,
 }
 
 #[derive(Component)]
@@ -304,34 +345,91 @@ pub(crate) fn sync_clothing_layers(
     }
 }
 
+fn camera_zoom(
+    mut wheel: MessageReader<MouseWheel>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mut projections: Query<&mut Projection, With<Camera2d>>,
+) {
+    let mut delta = 0.0_f32;
+    for ev in wheel.read() {
+        delta -= ev.y * 0.08;
+    }
+    if keyboard.pressed(KeyCode::BracketLeft) {
+        delta += 0.02;
+    }
+    if keyboard.pressed(KeyCode::BracketRight) {
+        delta -= 0.02;
+    }
+    if delta == 0.0 {
+        return;
+    }
+    for mut proj in &mut projections {
+        if let Projection::Orthographic(ortho) = &mut *proj {
+            ortho.scale = (ortho.scale + delta).clamp(0.55, 1.35);
+        }
+    }
+}
+
 fn follow_player(
     player: Query<&Transform, With<Player>>,
-    mut camera: Query<&mut Transform, (With<Camera2d>, Without<Player>)>,
+    walkability: Option<Res<LevelWalkability>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut camera: Query<(&mut Transform, Option<&Projection>), (With<Camera2d>, Without<Player>)>,
 ) {
-    if let (Ok(player), Ok(mut camera)) = (player.single(), camera.single_mut()) {
-        camera.translation.x = player.translation.x;
-        camera.translation.y = player.translation.y;
+    let (Ok(player), Ok((mut camera, projection))) = (player.single(), camera.single_mut()) else {
+        return;
+    };
+    let mut target_x = player.translation.x;
+    let mut target_y = player.translation.y;
+
+    if let (Some(map), Ok(window)) = (walkability, windows.single()) {
+        let scale = projection
+            .and_then(|p| match p {
+                Projection::Orthographic(o) => Some(o.scale),
+                _ => None,
+            })
+            .unwrap_or(1.0);
+        let half_view = Vec2::new(window.width() * 0.5 * scale, window.height() * 0.5 * scale);
+        let bounds = map.world_bounds() * 0.5;
+        if bounds.x > half_view.x {
+            let max_x = bounds.x - half_view.x;
+            target_x = target_x.clamp(-max_x, max_x);
+        } else {
+            target_x = 0.0;
+        }
+        if bounds.y > half_view.y {
+            let max_y = bounds.y - half_view.y;
+            target_y = target_y.clamp(-max_y, max_y);
+        } else {
+            target_y = 0.0;
+        }
     }
+
+    camera.translation.x = target_x;
+    camera.translation.y = target_y;
 }
 
 fn setup(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut texture_atlases: ResMut<Assets<TextureAtlasLayout>>,
+    registry: Res<ItemRegistry>,
     level: Res<GameLevel>,
 ) {
     let base_sheet = asset_server.load("player/spritesheet.png");
-    commands.insert_resource(attack::AttackAssets {
-        frostbrand: asset_server.load(HandItem::Frostbrand.icon_path()),
-        viking_bearded_axe: asset_server.load(HandItem::VikingBeardedAxe.icon_path()),
-        ember_claymore: asset_server.load(HandItem::EmberClaymore.icon_path()),
-        nordic_hunting_bow: asset_server.load(HandItem::NordicHuntingBow.icon_path()),
-    });
-
+    let mut weapon_sprites = HashMap::new();
     let mut clothing_sheets = HashMap::new();
-    for item in ClothingItem::ALL {
-        clothing_sheets.insert(item, asset_server.load(item.sheet_path()));
+    for id in registry.all_ids() {
+        if let Some(def) = registry.get(id) {
+            if def.weapon_stats().is_some() {
+                weapon_sprites.insert(id.clone(), asset_server.load(def.icon.clone()));
+            }
+            if let Some(sheet_path) = def.sheet_path() {
+                clothing_sheets.insert(id.clone(), asset_server.load(sheet_path.to_string()));
+            }
+        }
     }
+    commands.insert_resource(attack::AttackAssets { weapon_sprites });
 
     let atlas_layout = texture_atlases.add(TextureAtlasLayout::from_grid(
         UVec2::splat(HERO_FRAME_SIZE),
@@ -342,7 +440,7 @@ fn setup(
     ));
 
     let player = Player::new(&level);
-    let inventory = Inventory::starter(&level);
+    let inventory = Inventory::starter(&level, &registry);
 
     let player_entity = commands
         .spawn((
@@ -357,6 +455,7 @@ fn setup(
                 )
             },
             Transform::from_xyz(0.0, 0.0, 2.0),
+            YSorted { foot_offset: 32.0 },
             player,
             CombatState::default(),
             inventory.clone(),
@@ -370,7 +469,8 @@ fn setup(
     for slot in ClothingSlot::ALL {
         let equipped = inventory.equipped_clothing.get(slot);
         let initial_image = equipped
-            .and_then(|item| clothing_sheets.get(&item).cloned())
+            .as_ref()
+            .and_then(|item| clothing_sheets.get(item).cloned())
             .unwrap_or_default();
         let visibility = if equipped.is_some() {
             Visibility::Inherited
@@ -433,6 +533,7 @@ impl Plugin for PlayerPlugin {
                     handle_parry_and_bow,
                     attack,
                     update_projectiles,
+                    camera_zoom,
                     follow_player,
                     update_target_reticle,
                     player_animations,
@@ -473,6 +574,7 @@ mod tests {
             app.add_plugins((MinimalPlugins, AssetPlugin::default()))
                 .init_asset::<Image>()
                 .init_asset::<TextureAtlasLayout>()
+                .init_resource::<ItemRegistry>()
                 .insert_resource(level)
                 .add_systems(Startup, setup)
                 .add_systems(PostUpdate, update_health_ui);
@@ -501,6 +603,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Image>()
             .init_asset::<TextureAtlasLayout>()
+            .init_resource::<ItemRegistry>()
             .insert_resource(GameLevel::Test)
             .add_systems(Startup, setup)
             .add_systems(Update, (player_animations, sync_clothing_layers).chain());
@@ -537,14 +640,18 @@ mod tests {
         assert_eq!(vis_for(ClothingSlot::Helmet), Visibility::Hidden);
 
         {
+            let registry = world.resource::<ItemRegistry>().clone();
             let mut pq = world.query::<(&mut Player, &mut Inventory)>();
             let (mut player, mut inv) = pq.single_mut(world).unwrap();
             player.direction = Direction::Left;
             player.status = PlayerStatus::Running;
-            inv.loot_items(&[
-                crate::inventory::ItemId::Clothing(ClothingItem::CrimsonBearcloak),
-                crate::inventory::ItemId::Clothing(ClothingItem::IronGauntlets),
-            ]);
+            inv.loot_items(
+                &[
+                    ItemId::new("crimson_bearcloak"),
+                    ItemId::new("iron_gauntlets"),
+                ],
+                &registry,
+            );
         }
         app.update();
 
@@ -643,10 +750,89 @@ mod tests {
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyW);
         app.update();
-        assert_eq!(
-            app.world().get::<Transform>(camera).unwrap().translation,
-            Vec3::new(26.0, -12.0, 1000.0)
+        let d = 8.0 * std::f32::consts::FRAC_1_SQRT_2;
+        let cam = app.world().get::<Transform>(camera).unwrap().translation;
+        assert!((cam.x - (18.0 + d)).abs() < 1e-3);
+        assert!((cam.y - (-20.0 + d)).abs() < 1e-3);
+        assert_eq!(cam.z, 1000.0);
+    }
+
+    #[test]
+    fn eight_direction_movement_normalizes_diagonals_and_slides_along_angled_edges() {
+        // Test all 8 directions round-trip cleanly
+        for dir in [
+            Direction::Down,
+            Direction::DownLeft,
+            Direction::Left,
+            Direction::UpLeft,
+            Direction::Up,
+            Direction::UpRight,
+            Direction::Right,
+            Direction::DownRight,
+        ] {
+            let v = dir.as_vec();
+            assert!((v.length() - 1.0).abs() < 1e-4);
+            assert_eq!(Direction::from_vec(v), dir);
+        }
+
+        // Diagonal shoreline walkmask: walkable wherever x + y <= 10 (in centered coords)
+        let w = 200u32;
+        let h = 200u32;
+        let mut walkable = vec![false; (w * h) as usize];
+        for ty in 0..h {
+            for tx in 0..w {
+                let wx = tx as f32 - 100.0;
+                let wy = ty as f32 - 100.0;
+                walkable[(ty * w + tx) as usize] = wx + wy <= 32.0;
+            }
+        }
+        let map = LevelWalkability {
+            width: w,
+            height: h,
+            tile_w: 1.0,
+            tile_h: 1.0,
+            walkable,
+        };
+
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(map)
+            .add_systems(Update, movement::move_player);
+        let entity = app
+            .world_mut()
+            .spawn((player(), Transform::from_xyz(0.0, 0.0, 2.0)))
+            .id();
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyD);
+        app.update();
+        let p = app.world().get::<Player>(entity).unwrap();
+        assert_eq!(p.direction, Direction::UpRight);
+        let t = app.world().get::<Transform>(entity).unwrap().translation;
+        let dist = t.truncate().length();
+        assert!((dist - 8.0).abs() < 1e-2, "diagonal speed should match cardinal 8.0, got {dist}");
+
+        // Push due East (45 degrees into the diagonal shore) — character should glide down-right along it!
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyW);
+        let before = t.truncate();
+        for _ in 0..4 {
+            app.update();
+        }
+        let after = app.world().get::<Transform>(entity).unwrap().translation.truncate();
+        assert!(
+            after.distance(before) > 1.0,
+            "expected player to glide along diagonal shore (before={before}, after={after})"
         );
+        assert!(app
+            .world()
+            .resource::<LevelWalkability>()
+            .is_footprint_walkable(after));
     }
 
     #[test]

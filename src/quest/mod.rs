@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use crate::{
-    inventory::{Inventory, InventoryUiState},
+    inventory::{Inventory, InventoryUiState, ItemRegistry},
     player::Player,
     world::LevelPortal,
 };
@@ -309,6 +309,7 @@ pub(crate) fn interact_with_npcs(
     mut commands: Commands,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut journal: ResMut<QuestJournal>,
+    registry: Option<Res<ItemRegistry>>,
     mut dialog: Option<ResMut<ActiveDialog>>,
     mut ui_state: Option<ResMut<InventoryUiState>>,
     mut players: Query<(&mut Player, &Transform, &mut Inventory), Without<Npc>>,
@@ -342,14 +343,22 @@ pub(crate) fn interact_with_npcs(
                             .map(|d| d.title.clone())
                             .unwrap_or(id);
                         if let Ok((_, _, mut inv)) = players.single_mut() {
-                            let added = inv.loot_items(&rewards);
+                            let default_reg;
+                            let reg: &ItemRegistry = match registry.as_deref() {
+                                Some(r) => r,
+                                None => {
+                                    default_reg = ItemRegistry::load_default();
+                                    &default_reg
+                                }
+                            };
+                            let added = inv.loot_items(&rewards, reg);
                             if let Some(ui) = ui_state.as_mut() {
                                 if added.is_empty() {
                                     ui.show_notification(format!("Quest Complete: {title}"));
                                 } else {
                                     let names = added
                                         .iter()
-                                        .map(|i| i.name())
+                                        .map(|i| reg.name(i))
                                         .collect::<Vec<_>>()
                                         .join(", ");
                                     ui.show_notification(format!(
@@ -533,7 +542,7 @@ impl Plugin for QuestPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inventory::{ClothingItem, HandItem, ItemId};
+    use crate::inventory::ItemId;
 
     #[test]
     fn quest_lifecycle_accept_progress_turn_in_and_rewards() {
@@ -556,8 +565,8 @@ mod tests {
                 text: "Well fought, Cassian.".into(),
             }],
             rewards: vec![
-                ItemId::Hand(HandItem::EmberClaymore),
-                ItemId::Clothing(ClothingItem::CrimsonBearcloak),
+                ItemId::new("ember_claymore"),
+                ItemId::new("crimson_bearcloak"),
             ],
         }]);
 

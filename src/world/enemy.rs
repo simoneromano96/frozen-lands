@@ -1,12 +1,12 @@
 use bevy::prelude::*;
 
 use crate::{
-    inventory::{Inventory, InventoryUiState},
+    inventory::{Inventory, InventoryUiState, ItemRegistry},
     player::{spawn_hit_effect, Attackable, CombatState, Health, Player},
     quest::ActiveDialog,
 };
 
-use super::LevelScoped;
+use super::{LevelScoped, LevelWalkability, YSorted};
 
 const ENEMY_SPEED: f32 = 95.0;
 pub(super) const ATTACK_RANGE: f32 = 56.0;
@@ -74,6 +74,7 @@ pub(super) fn spawn_wolf(
             ..Sprite::from_atlas_image(texture, TextureAtlas { layout, index: 1 })
         },
         Transform::from_xyz(x, y, 1.9),
+        YSorted { foot_offset: 28.0 },
         Enemy::default(),
         Attackable,
         LevelScoped,
@@ -84,6 +85,8 @@ pub(super) fn update_enemies(
     mut commands: Commands,
     time: Res<Time>,
     dialog: Option<Res<ActiveDialog>>,
+    walkability: Option<Res<LevelWalkability>>,
+    registry: Option<Res<ItemRegistry>>,
     mut ui_state: Option<ResMut<InventoryUiState>>,
     mut player: Query<
         (&mut Player, &Transform, Option<&Inventory>, Option<&mut CombatState>),
@@ -139,7 +142,26 @@ pub(super) fn update_enemies(
         let speed_mul = if enemy.is_chilled() { 0.5 } else { 1.0 };
         if distance > ATTACK_RANGE {
             let step = (ENEMY_SPEED * speed_mul * time.delta_secs()).min(distance - ATTACK_RANGE);
-            transform.translation += (offset / distance * step).extend(0.0);
+            let move_vec = offset / distance * step;
+            let pos = transform.translation.truncate();
+            if let Some(map) = walkability.as_deref() {
+                let candidate = pos + move_vec;
+                if map.is_footprint_walkable(candidate) {
+                    transform.translation.x = candidate.x;
+                    transform.translation.y = candidate.y;
+                } else {
+                    let next_x = Vec2::new(pos.x + move_vec.x, pos.y);
+                    if map.is_footprint_walkable(next_x) {
+                        transform.translation.x = next_x.x;
+                    }
+                    let next_y = Vec2::new(transform.translation.x, pos.y + move_vec.y);
+                    if map.is_footprint_walkable(next_y) {
+                        transform.translation.y = next_y.y;
+                    }
+                }
+            } else {
+                transform.translation += move_vec.extend(0.0);
+            }
         } else {
             enemy.attack_timer.tick(time.delta());
             if enemy.attack_timer.just_finished() {
@@ -168,7 +190,11 @@ pub(super) fn update_enemies(
                     }
                 } else {
                     let takes_damage = matches!(&player.health, Health::Finite(_));
-                    let armor = inventory.map_or(0.0, Inventory::total_armor);
+                    let armor = match (inventory, registry.as_deref()) {
+                        (Some(inv), Some(reg)) => inv.total_armor(reg),
+                        (Some(inv), None) => inv.total_armor(&ItemRegistry::load_default()),
+                        (None, _) => 0.0,
+                    };
                     let effective_damage = (ATTACK_DAMAGE - armor).max(1.0);
                     player.health.damage(effective_damage);
                     if takes_damage {

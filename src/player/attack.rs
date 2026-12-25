@@ -1,7 +1,9 @@
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use crate::inventory::{HandItem, Inventory, InventoryUiState, WeaponStats};
+use std::collections::HashMap;
+
+use crate::inventory::{Inventory, InventoryUiState, ItemId, ItemRegistry};
 use crate::quest::{ActiveDialog, QuestJournal};
 use crate::world::Enemy;
 
@@ -76,10 +78,7 @@ pub struct PlayerProjectile {
 
 #[derive(Resource)]
 pub(crate) struct AttackAssets {
-    pub frostbrand: Handle<Image>,
-    pub viking_bearded_axe: Handle<Image>,
-    pub ember_claymore: Handle<Image>,
-    pub nordic_hunting_bow: Handle<Image>,
+    pub weapon_sprites: HashMap<ItemId, Handle<Image>>,
 }
 
 #[derive(Component)]
@@ -110,32 +109,17 @@ pub(crate) struct TargetReticle;
 pub(crate) struct BowChargeBar;
 
 pub(crate) fn direction_from_vec(v: Vec2) -> Direction {
-    if v.x.abs() >= v.y.abs() {
-        if v.x >= 0.0 {
-            Direction::Right
-        } else {
-            Direction::Left
-        }
-    } else if v.y >= 0.0 {
-        Direction::Up
-    } else {
-        Direction::Down
-    }
+    Direction::from_vec(v)
 }
 
 pub(crate) fn vec_from_direction(d: Direction) -> Vec2 {
-    match d {
-        Direction::Down => Vec2::NEG_Y,
-        Direction::Left => Vec2::NEG_X,
-        Direction::Right => Vec2::X,
-        Direction::Up => Vec2::Y,
-    }
+    d.as_vec()
 }
 
 pub(crate) fn spawn_hit_effect(commands: &mut Commands, position: Vec2, color: Color) {
     commands.spawn((
         Sprite::from_color(Color::srgba(1.0, 0.98, 0.82, 0.95), Vec2::splat(18.0)),
-        Transform::from_xyz(position.x, position.y, 4.0),
+        Transform::from_xyz(position.x, position.y, 5.3),
         HitSpark {
             timer: Timer::from_seconds(0.18, TimerMode::Once),
             velocity: Vec2::ZERO,
@@ -147,7 +131,7 @@ pub(crate) fn spawn_hit_effect(commands: &mut Commands, position: Vec2, color: C
         let angle = std::f32::consts::TAU * index as f32 / 8.0;
         commands.spawn((
             Sprite::from_color(color, Vec2::new(4.0, 11.0)),
-            Transform::from_xyz(position.x, position.y, 4.0)
+            Transform::from_xyz(position.x, position.y, 5.3)
                 .with_rotation(Quat::from_rotation_z(angle)),
             HitSpark {
                 timer: Timer::from_seconds(0.24, TimerMode::Once),
@@ -182,7 +166,7 @@ pub(crate) fn spawn_projectile(
     };
     commands.spawn((
         Sprite::from_color(color, size),
-        Transform::from_xyz(origin.x + dir.x * 20.0, origin.y + dir.y * 20.0, 3.2)
+        Transform::from_xyz(origin.x + dir.x * 20.0, origin.y + dir.y * 20.0, 5.1)
             .with_rotation(Quat::from_rotation_z(angle)),
         PlayerProjectile {
             kind,
@@ -253,7 +237,7 @@ pub(crate) fn setup_combat_visuals(mut commands: Commands) {
     commands.spawn((
         BowChargeBar,
         Sprite::from_color(Color::srgba(0.58, 0.90, 1.0, 0.92), Vec2::new(48.0, 6.0)),
-        Transform::from_xyz(0.0, 0.0, 3.8),
+        Transform::from_xyz(0.0, 0.0, 5.4),
         Visibility::Hidden,
     ));
 }
@@ -293,6 +277,7 @@ pub(crate) fn handle_parry_and_bow(
     mouse: Res<ButtonInput<MouseButton>>,
     dialog: Option<Res<ActiveDialog>>,
     ui_state: Option<Res<InventoryUiState>>,
+    registry: Option<Res<ItemRegistry>>,
     cursor_world: Res<CursorWorldPos>,
     mut players: Query<(&mut Player, &Transform, Option<&Inventory>, &mut CombatState)>,
 ) {
@@ -315,16 +300,25 @@ pub(crate) fn handle_parry_and_bow(
         return;
     }
 
+    let default_registry;
+    let reg: &ItemRegistry = match registry.as_deref() {
+        Some(r) => r,
+        None => {
+            default_registry = ItemRegistry::load_default();
+            &default_registry
+        }
+    };
     let is_bow = inventory.is_some_and(|inv| {
         inv.equipped_hands
             .main_hand
-            .is_some_and(HandItem::is_bow)
+            .as_ref()
+            .is_some_and(|id| reg.is_bow(id))
     });
     let has_shield = inventory.is_some_and(|inv| {
-        matches!(
-            inv.equipped_hands.off_hand,
-            Some(HandItem::NordicOakShield | HandItem::ValkyrieIronShield)
-        )
+        inv.equipped_hands
+            .off_hand
+            .as_ref()
+            .is_some_and(|id| reg.is_shield(id))
     });
     let origin = transform.translation.truncate();
 
@@ -400,6 +394,7 @@ pub(crate) fn attack(
     mouse: Res<ButtonInput<MouseButton>>,
     dialog: Option<Res<ActiveDialog>>,
     ui_state: Option<Res<InventoryUiState>>,
+    registry: Option<Res<ItemRegistry>>,
     cursor_world: Res<CursorWorldPos>,
     hovered: Res<HoveredEnemy>,
     mut quest_journal: Option<ResMut<QuestJournal>>,
@@ -428,14 +423,21 @@ pub(crate) fn attack(
         return;
     };
 
+    let default_registry;
+    let reg: &ItemRegistry = match registry.as_deref() {
+        Some(r) => r,
+        None => {
+            default_registry = ItemRegistry::load_default();
+            &default_registry
+        }
+    };
     let (active_weapon, stats) = match inventory {
-        Some(inv) => inv.effective_weapon_stats(),
-        None => (
-            Some(HandItem::Frostbrand),
-            HandItem::Frostbrand
-                .weapon_stats()
-                .unwrap_or_else(WeaponStats::unarmed),
-        ),
+        Some(inv) => inv.effective_weapon_stats(reg),
+        None => {
+            let id = ItemId::new("frostbrand");
+            let ws = reg.weapon_stats(&id);
+            (Some(id), ws)
+        }
     };
 
     let origin = transform.translation.truncate();
@@ -449,7 +451,7 @@ pub(crate) fn attack(
     player.trigger_attack_duration(stats.swing_duration.max(0.18));
 
     // Bow attack fires an arrow projectile (charged if currently drawing!)
-    if active_weapon.is_some_and(HandItem::is_bow) {
+    if active_weapon.as_ref().is_some_and(|id| reg.is_bow(id)) {
         let charge = if let Some(combat) = combat_opt.as_mut() {
             let c = if combat.bow_drawing {
                 combat.bow_charge.clamp(0.0, 1.0)
@@ -519,26 +521,15 @@ pub(crate) fn attack(
     let half_arc = stats.swing_arc * 0.5;
     let swing_start = Vec2::from_angle(facing_angle - half_arc);
     let position = origin + swing_start * 22.0;
-    let sprite = match (active_weapon, assets.as_deref()) {
-        (Some(HandItem::Frostbrand), Some(assets)) => {
-            let mut s = Sprite::from_image(assets.frostbrand.clone());
-            s.custom_size = Some(Vec2::splat(stats.sprite_size));
-            s
-        }
-        (Some(HandItem::VikingBeardedAxe), Some(assets)) => {
-            let mut s = Sprite::from_image(assets.viking_bearded_axe.clone());
-            s.custom_size = Some(Vec2::splat(stats.sprite_size));
-            s
-        }
-        (Some(HandItem::EmberClaymore), Some(assets)) => {
-            let mut s = Sprite::from_image(assets.ember_claymore.clone());
-            s.custom_size = Some(Vec2::splat(stats.sprite_size));
-            s
-        }
-        (Some(HandItem::NordicHuntingBow), Some(assets)) => {
-            let mut s = Sprite::from_image(assets.nordic_hunting_bow.clone());
-            s.custom_size = Some(Vec2::splat(stats.sprite_size));
-            s
+    let sprite = match (active_weapon.as_ref(), assets.as_deref()) {
+        (Some(weapon_id), Some(assets)) => {
+            if let Some(handle) = assets.weapon_sprites.get(weapon_id) {
+                let mut s = Sprite::from_image(handle.clone());
+                s.custom_size = Some(Vec2::splat(stats.sprite_size));
+                s
+            } else {
+                Sprite::from_color(stats.spark_color, Vec2::new(stats.sprite_size, 8.0))
+            }
         }
         (None, _) => Sprite::from_color(
             Color::srgba(0.84, 0.94, 1.0, 0.72),
@@ -548,7 +539,7 @@ pub(crate) fn attack(
     };
     commands.spawn((
         sprite,
-        Transform::from_xyz(position.x, position.y, 3.0).with_rotation(Quat::from_rotation_z(
+        Transform::from_xyz(position.x, position.y, 5.0).with_rotation(Quat::from_rotation_z(
             facing_angle - std::f32::consts::FRAC_PI_4 - half_arc,
         )),
         AttackEffect {
@@ -644,7 +635,7 @@ pub(crate) fn update_target_reticle(
         if let Ok((player_tf, combat)) = players.single() {
             if combat.bow_drawing {
                 let p = player_tf.translation.truncate();
-                tf.translation = Vec3::new(p.x, p.y + 44.0, 3.8);
+                tf.translation = Vec3::new(p.x, p.y + 44.0, 5.4);
                 sprite.custom_size = Some(Vec2::new(8.0 + 44.0 * combat.bow_charge, 6.0));
                 sprite.color = if combat.bow_charge >= 0.98 {
                     Color::srgba(1.0, 0.88, 0.36, 0.96)
@@ -684,7 +675,7 @@ pub(super) fn expire_effects(
         let swing = (progress - 0.5) * effect.swing_arc;
         let facing_angle = effect.direction.y.atan2(effect.direction.x);
         let offset = Vec2::from_angle(facing_angle + swing) * (22.0 + 10.0 * progress);
-        transform.translation = (effect.origin + offset).extend(3.0);
+        transform.translation = (effect.origin + offset).extend(5.0);
         transform.rotation =
             Quat::from_rotation_z(facing_angle - std::f32::consts::FRAC_PI_4 + swing);
         let scale = 0.85 + (1.0 - (progress * 2.0 - 1.0).abs()) * 0.3;
@@ -699,7 +690,7 @@ pub(super) fn expire_effects(
         let finished = parry.timer.tick(time.delta()).just_finished();
         let progress = parry.timer.fraction();
         if let Some(p) = player_pos {
-            transform.translation = (p + parry.direction * 26.0).extend(3.3);
+            transform.translation = (p + parry.direction * 26.0).extend(5.2);
         }
         sprite.color = Color::srgba(1.0, 0.90, 0.46, (1.0 - progress) * 0.82);
         if finished {
@@ -815,11 +806,12 @@ mod tests {
     #[test]
     fn claymore_has_longer_reach_and_wider_cleave_than_frostbrand() {
         let mut app = test_combat_app();
-        let mut inv = Inventory::starter(&GameLevel::Test);
-        inv.loot_items(&[
-            ItemId::Hand(HandItem::Frostbrand),
-            ItemId::Hand(HandItem::EmberClaymore),
-        ]);
+        let registry = ItemRegistry::load_default();
+        let mut inv = Inventory::starter(&GameLevel::Test, &registry);
+        inv.loot_items(
+            &[ItemId::new("frostbrand"), ItemId::new("ember_claymore")],
+            &registry,
+        );
         let player_entity = app
             .world_mut()
             .spawn((
@@ -852,7 +844,7 @@ mod tests {
         app.world_mut()
             .get_mut::<Inventory>(player_entity)
             .unwrap()
-            .cycle_weapon();
+            .cycle_weapon(&registry);
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .reset_all();
@@ -900,8 +892,9 @@ mod tests {
     #[test]
     fn bow_draws_on_right_click_and_fires_arrow_on_release() {
         let mut app = test_combat_app();
-        let mut inv = Inventory::starter(&GameLevel::Test);
-        inv.loot_items(&[ItemId::Hand(HandItem::NordicHuntingBow)]);
+        let registry = ItemRegistry::load_default();
+        let mut inv = Inventory::starter(&GameLevel::Test, &registry);
+        inv.loot_items(&[ItemId::new("nordic_hunting_bow")], &registry);
         let player = app
             .world_mut()
             .spawn((

@@ -6,7 +6,8 @@ const BASE_MOVEMENT_SPEED: f32 = 8.0;
 const RUN_MULTIPLIER: f32 = 2.0;
 const BOW_DRAW_SPEED_MUL: f32 = 0.65;
 
-/// Basic WASD + Sprint player movement with soft axis-separated tile walkability collision
+/// 8-direction WASD + Sprint player movement with normalized diagonal speed
+/// and smooth walkmask sliding along curved shorelines and angled walls.
 pub fn move_player(
     keyboard_input: Res<ButtonInput<KeyCode>>,
     dialog: Option<Res<ActiveDialog>>,
@@ -25,19 +26,15 @@ pub fn move_player(
     let mut delta = Vec2::ZERO;
     if keyboard_input.pressed(KeyCode::KeyW) {
         delta.y += 1.0;
-        player.direction = Direction::Up;
     }
     if keyboard_input.pressed(KeyCode::KeyA) {
         delta.x -= 1.0;
-        player.direction = Direction::Left;
     }
     if keyboard_input.pressed(KeyCode::KeyS) {
         delta.y -= 1.0;
-        player.direction = Direction::Down;
     }
     if keyboard_input.pressed(KeyCode::KeyD) {
         delta.x += 1.0;
-        player.direction = Direction::Right;
     }
 
     let moving = delta != Vec2::ZERO;
@@ -64,15 +61,45 @@ pub fn move_player(
         return;
     }
 
-    let step = delta * speed;
+    let dir = delta.normalize();
+    player.direction = Direction::from_vec(dir);
+    let step = dir * speed;
+
     if let Some(map) = walkability {
-        let next_x = Vec2::new(transform.translation.x + step.x, transform.translation.y);
-        if map.is_footprint_walkable(next_x) {
-            transform.translation.x = next_x.x;
+        let start = transform.translation.truncate();
+        let full = start + step;
+        if map.is_footprint_walkable(full) {
+            transform.translation.x = full.x;
+            transform.translation.y = full.y;
+            return;
         }
-        let next_y = Vec2::new(transform.translation.x, transform.translation.y + step.y);
+
+        // Axis-separated sliding fallback
+        let mut slid = start;
+        let next_x = Vec2::new(start.x + step.x, start.y);
+        if map.is_footprint_walkable(next_x) {
+            slid.x = next_x.x;
+        }
+        let next_y = Vec2::new(slid.x, start.y + step.y);
         if map.is_footprint_walkable(next_y) {
-            transform.translation.y = next_y.y;
+            slid.y = next_y.y;
+        }
+        if slid.distance_squared(start) > 1e-4 {
+            transform.translation.x = slid.x;
+            transform.translation.y = slid.y;
+            return;
+        }
+
+        // Diagonal deflection for smooth gliding along curved riverbanks and cliffs
+        let angle = std::f32::consts::FRAC_PI_4;
+        for sign in [angle, -angle] {
+            let rotated = step.rotate(Vec2::from_angle(sign)) * 0.75;
+            let alt = start + rotated;
+            if map.is_footprint_walkable(alt) {
+                transform.translation.x = alt.x;
+                transform.translation.y = alt.y;
+                return;
+            }
         }
     } else {
         transform.translation.x += step.x;

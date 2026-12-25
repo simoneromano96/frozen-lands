@@ -6,7 +6,7 @@ use crate::{
 };
 
 use super::{
-    Chest, ClothingSlot, HandSlot, Inventory, InventoryUiState, ItemIcons, ItemId,
+    Chest, ClothingSlot, HandSlot, Inventory, InventoryUiState, ItemIcons, ItemId, ItemRegistry,
     CHEST_INTERACT_RANGE,
 };
 
@@ -85,21 +85,20 @@ fn spawn_slot_box(
         ))
         .observe(
             move |_: On<PointerOver>,
+                  registry: Res<ItemRegistry>,
                   players: Query<&Inventory, With<Player>>,
                   mut state: ResMut<InventoryUiState>| {
                 if let Ok(inv) = players.single() {
                     let item = match slot_id {
-                        EquipSlotId::Clothing(s) => {
-                            inv.equipped_clothing.get(s).map(ItemId::Clothing)
-                        }
+                        EquipSlotId::Clothing(s) => inv.equipped_clothing.get(s),
                         EquipSlotId::Hand(HandSlot::MainHand) => {
-                            inv.equipped_hands.main_hand.map(ItemId::Hand)
+                            inv.equipped_hands.main_hand.clone()
                         }
                         EquipSlotId::Hand(HandSlot::OffHand) => inv
                             .equipped_hands
                             .off_hand
-                            .or_else(|| inv.equipped_hands.is_off_hand_occupied_by_two_handed())
-                            .map(ItemId::Hand),
+                            .clone()
+                            .or_else(|| inv.equipped_hands.is_off_hand_occupied_by_two_handed(&registry)),
                     };
                     if item.is_some() {
                         state.hovered_item = item;
@@ -114,14 +113,17 @@ fn spawn_slot_box(
         )
         .observe(
             move |_: On<PointerClick>,
+                  registry: Res<ItemRegistry>,
                   mut players: Query<&mut Inventory, With<Player>>,
                   mut state: ResMut<InventoryUiState>| {
                 if let Ok(mut inv) = players.single_mut() {
                     let removed_name = match slot_id {
-                        EquipSlotId::Clothing(s) => {
-                            inv.unequip_clothing_slot(s).map(|c| c.name())
-                        }
-                        EquipSlotId::Hand(s) => inv.unequip_hand_slot(s).map(|h| h.name()),
+                        EquipSlotId::Clothing(s) => inv
+                            .unequip_clothing_slot(s)
+                            .map(|id| registry.name(&id).to_string()),
+                        EquipSlotId::Hand(s) => inv
+                            .unequip_hand_slot(s, &registry)
+                            .map(|id| registry.name(&id).to_string()),
                     };
                     if let Some(name) = removed_name {
                         state.hovered_item = None;
@@ -548,6 +550,7 @@ fn fmt_delta_f(delta: f64, digits: usize) -> String {
 
 pub(super) fn update_hud_and_prompt(
     ui_state: Res<InventoryUiState>,
+    registry: Res<ItemRegistry>,
     nearby_prompt: Option<Res<NearbyPrompt>>,
     players: Query<(&Inventory, &Transform), With<Player>>,
     chests: Query<(&Chest, &Transform)>,
@@ -565,10 +568,11 @@ pub(super) fn update_hud_and_prompt(
     let main_name = inventory
         .equipped_hands
         .main_hand
-        .map_or("Unarmed", |w| w.short_name());
+        .as_ref()
+        .map_or("Unarmed", |w| registry.short_name(w));
     let off_name = if inventory
         .equipped_hands
-        .is_off_hand_occupied_by_two_handed()
+        .is_off_hand_occupied_by_two_handed(&registry)
         .is_some()
     {
         "(2H)"
@@ -576,12 +580,13 @@ pub(super) fn update_hud_and_prompt(
         inventory
             .equipped_hands
             .off_hand
-            .map_or("Empty", |o| o.short_name())
+            .as_ref()
+            .map_or("Empty", |o| registry.short_name(o))
     };
     let hud_label = format!(
-        "Main: {main_name}  |  Off: {off_name}\nArmor: {:.1}  Warmth: {}  Bag: {}\n[LMB] Attack (Point)  [RMB] Parry / Bow  [1-0] Abilities\n[E] Interact  [I/Tab] Inventory  [Q] Swap Weapon",
-        inventory.total_armor(),
-        inventory.total_warmth(),
+        "Main: {main_name}  |  Off: {off_name}\nArmor: {:.1}  Warmth: {}  Bag: {}\n[LMB] Attack (Point)  [RMB] Parry / Bow  [1-0] Abilities\n[E] Interact  [I/Tab] Inventory  [Q] Swap Weapon  [Scroll] Zoom",
+        inventory.total_armor(&registry),
+        inventory.total_warmth(&registry),
         inventory.items.len()
     );
     for mut text in &mut hud_text {
@@ -633,6 +638,7 @@ pub(super) fn update_hud_and_prompt(
 
 pub(super) fn update_paper_doll(
     ui_state: Res<InventoryUiState>,
+    registry: Res<ItemRegistry>,
     icons: Option<Res<ItemIcons>>,
     hero_visuals: Option<Res<HeroVisualAssets>>,
     players: Query<Ref<'_, Inventory>, With<Player>>,
@@ -685,13 +691,13 @@ pub(super) fn update_paper_doll(
     }
     *last_doll_dirty = false;
 
-    let (_, stats) = inventory.effective_weapon_stats();
+    let (_, stats) = inventory.effective_weapon_stats(&registry);
     let doll_stats = format!(
         "DMG {:.0}   Reach {:.0}   Armor {:.1}   Warmth {}",
         stats.damage,
         stats.range,
-        inventory.total_armor(),
-        inventory.total_warmth()
+        inventory.total_armor(&registry),
+        inventory.total_warmth(&registry)
     );
     for mut text in &mut doll_stats_text {
         text.0 = doll_stats.clone();
@@ -728,15 +734,12 @@ pub(super) fn update_paper_doll(
 
     for (hand_layer, mut img, mut vis) in &mut preview_hands {
         let item = match hand_layer.0 {
-            HandSlot::MainHand => inventory.equipped_hands.main_hand,
-            HandSlot::OffHand => inventory.equipped_hands.off_hand,
+            HandSlot::MainHand => inventory.equipped_hands.main_hand.as_ref(),
+            HandSlot::OffHand => inventory.equipped_hands.off_hand.as_ref(),
         };
         match item {
             Some(h) => {
-                if let Some(hndl) = icons
-                    .as_ref()
-                    .and_then(|res| res.0.get(&ItemId::Hand(h)).cloned())
-                {
+                if let Some(hndl) = icons.as_ref().and_then(|res| res.0.get(h).cloned()) {
                     img.image = hndl;
                 }
                 *vis = Visibility::Inherited;
@@ -747,17 +750,18 @@ pub(super) fn update_paper_doll(
 
     for (slot_icon, mut img, mut vis) in &mut slot_icons {
         let (item_opt, dimmed) = match slot_icon.0 {
-            EquipSlotId::Clothing(s) => {
-                (inventory.equipped_clothing.get(s).map(ItemId::Clothing), false)
-            }
+            EquipSlotId::Clothing(s) => (inventory.equipped_clothing.get(s), false),
             EquipSlotId::Hand(HandSlot::MainHand) => {
-                (inventory.equipped_hands.main_hand.map(ItemId::Hand), false)
+                (inventory.equipped_hands.main_hand.clone(), false)
             }
             EquipSlotId::Hand(HandSlot::OffHand) => {
-                if let Some(two_h) = inventory.equipped_hands.is_off_hand_occupied_by_two_handed() {
-                    (Some(ItemId::Hand(two_h)), true)
+                if let Some(two_h) = inventory
+                    .equipped_hands
+                    .is_off_hand_occupied_by_two_handed(&registry)
+                {
+                    (Some(two_h), true)
                 } else {
-                    (inventory.equipped_hands.off_hand.map(ItemId::Hand), false)
+                    (inventory.equipped_hands.off_hand.clone(), false)
                 }
             }
         };
@@ -782,17 +786,19 @@ pub(super) fn update_paper_doll(
             EquipSlotId::Clothing(s) => inventory
                 .equipped_clothing
                 .get(s)
-                .map_or("Empty", |c| c.short_name())
+                .as_ref()
+                .map_or("Empty", |c| registry.short_name(c))
                 .to_string(),
             EquipSlotId::Hand(HandSlot::MainHand) => inventory
                 .equipped_hands
                 .main_hand
-                .map_or("Unarmed", |h| h.short_name())
+                .as_ref()
+                .map_or("Unarmed", |h| registry.short_name(h))
                 .to_string(),
             EquipSlotId::Hand(HandSlot::OffHand) => {
                 if inventory
                     .equipped_hands
-                    .is_off_hand_occupied_by_two_handed()
+                    .is_off_hand_occupied_by_two_handed(&registry)
                     .is_some()
                 {
                     "2H Occupied".to_string()
@@ -800,7 +806,8 @@ pub(super) fn update_paper_doll(
                     inventory
                         .equipped_hands
                         .off_hand
-                        .map_or("Empty", |h| h.short_name())
+                        .as_ref()
+                        .map_or("Empty", |h| registry.short_name(h))
                         .to_string()
                 }
             }
@@ -811,6 +818,7 @@ pub(super) fn update_paper_doll(
 pub(super) fn update_bag_and_preview(
     mut commands: Commands,
     ui_state: Res<InventoryUiState>,
+    registry: Res<ItemRegistry>,
     icons: Option<Res<ItemIcons>>,
     players: Query<Ref<'_, Inventory>, With<Player>>,
     item_list_query: Query<(Entity, Option<&Children>), With<ItemListContainer>>,
@@ -866,9 +874,12 @@ pub(super) fn update_bag_and_preview(
             let items: Vec<(usize, ItemId, bool)> = inventory
                 .items
                 .iter()
-                .copied()
+                .cloned()
                 .enumerate()
-                .map(|(idx, item)| (idx, item, inventory.is_equipped(item)))
+                .map(|(idx, item)| {
+                    let eq = inventory.is_equipped(&item, &registry);
+                    (idx, item, eq)
+                })
                 .collect();
 
             commands.entity(container).with_children(|parent| {
@@ -898,7 +909,14 @@ pub(super) fn update_bag_and_preview(
                         .as_ref()
                         .and_then(|res| res.0.get(&item).cloned())
                         .unwrap_or_default();
-                    let row_text = format!("{hotkey}{} ({}){badge}", item.name(), item.slot_label());
+                    let row_text = format!(
+                        "{hotkey}{} ({}){badge}",
+                        registry.name(&item),
+                        registry.slot_label(&item)
+                    );
+                    let item_over = item.clone();
+                    let item_out = item.clone();
+                    let item_click = item.clone();
 
                     parent
                         .spawn((
@@ -916,30 +934,34 @@ pub(super) fn update_bag_and_preview(
                         ))
                         .observe(
                             move |_: On<PointerOver>, mut state: ResMut<InventoryUiState>| {
-                                state.hovered_item = Some(item);
+                                state.hovered_item = Some(item_over.clone());
                             },
                         )
                         .observe(
                             move |_: On<PointerOut>, mut state: ResMut<InventoryUiState>| {
-                                if state.hovered_item == Some(item) {
+                                if state.hovered_item.as_ref() == Some(&item_out) {
                                     state.hovered_item = None;
                                 }
                             },
                         )
                         .observe(
                             move |_: On<PointerClick>,
+                                  registry: Res<ItemRegistry>,
                                   mut players: Query<&mut Inventory, With<Player>>,
                                   mut state: ResMut<InventoryUiState>| {
                                 if let Ok(mut inv) = players.single_mut() {
-                                    let was_equipped = inv.is_equipped(item);
-                                    inv.toggle_equip(item);
+                                    let was_equipped = inv.is_equipped(&item_click, &registry);
+                                    inv.toggle_equip(&item_click, &registry);
                                     state.selected_index = idx;
                                     let verb = if was_equipped {
                                         "Unequipped"
                                     } else {
                                         "Equipped"
                                     };
-                                    state.show_notification(format!("{verb} {}", item.name()));
+                                    state.show_notification(format!(
+                                        "{verb} {}",
+                                        registry.name(&item_click)
+                                    ));
                                 }
                             },
                         )
@@ -971,8 +993,11 @@ pub(super) fn update_bag_and_preview(
     // Update Hover Preview & Attribute Diff Card ONLY when inspected item or inventory changes
     let inspected = ui_state
         .hovered_item
-        .or_else(|| inventory.items.get(ui_state.selected_index).copied());
-    let key = inspected.map(|id| (id, inventory.is_equipped(id)));
+        .clone()
+        .or_else(|| inventory.items.get(ui_state.selected_index).cloned());
+    let key = inspected
+        .as_ref()
+        .map(|id| (id.clone(), inventory.is_equipped(id, &registry)));
     if !inventory.is_changed() && *last_rendered_preview == key {
         return;
     }
@@ -1001,25 +1026,26 @@ pub(super) fn update_bag_and_preview(
         return;
     };
 
-    let cmp = inventory.compare_item(item);
+    let cmp = inventory.compare_item(&item, &registry);
     for (mut img, mut vis) in &mut card_icon {
         if let Some(hndl) = icons.as_ref().and_then(|res| res.0.get(&item).cloned()) {
             img.image = hndl;
         }
         *vis = Visibility::Inherited;
     }
+    let slot_label = registry.slot_label(&item);
     for mut t in &mut card_title {
-        t.0 = item.name().to_string();
+        t.0 = registry.name(&item).to_string();
     }
     for mut t in &mut card_meta {
         t.0 = if cmp.is_equipped {
-            format!("{}  •  Currently Equipped", item.slot_label())
+            format!("{slot_label}  •  Currently Equipped")
         } else {
-            format!("{}  •  vs. {}", item.slot_label(), cmp.equipped_label)
+            format!("{slot_label}  •  vs. {}", cmp.equipped_label)
         };
     }
     for mut t in &mut card_desc {
-        t.0 = item.description().to_string();
+        t.0 = registry.description(&item).to_string();
     }
 
     let mut stat_lines: Vec<(String, Color)> = Vec::new();

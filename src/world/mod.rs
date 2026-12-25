@@ -8,12 +8,14 @@ pub(crate) use enemy::Enemy;
 
 use std::collections::HashMap;
 
-use bevy::asset::LoadState;
+use bevy::asset::{io::Reader, AssetLoader, LoadContext, LoadState, RenderAssetUsages};
+use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
 use bevy::prelude::*;
+use bevy::reflect::TypePath;
 use bevy_ecs_tilemap::prelude::TilemapPlugin;
 
 use crate::{
-    inventory::{Chest, ChestKind, ClothingItem, HandItem, ItemId},
+    inventory::{Chest, ChestKind, ItemId, ItemRegistry},
     player::{Attackable, Player, TrainingDummy},
     quest::{ActiveDialog, Npc, NpcQuestMarker, QuestJournal},
     GameLevel,
@@ -27,11 +29,26 @@ const PLAYER_FOOTPRINT_RADIUS: f32 = 14.0;
 #[derive(Component)]
 pub(crate) struct LevelScoped;
 
+#[derive(Component)]
+pub(crate) struct PaintedSceneBackground;
+
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct YSorted {
+    pub foot_offset: f32,
+}
+
+pub(crate) fn update_y_sorting(mut q: Query<(&mut Transform, &YSorted)>) {
+    for (mut transform, y_sorted) in &mut q {
+        let foot_y = transform.translation.y - y_sorted.foot_offset;
+        transform.translation.z = (2.0 + (2000.0 - foot_y) * 0.0005).clamp(1.2, 4.5);
+    }
+}
+
 #[derive(Component, Debug, Clone)]
 pub(crate) struct LevelPortal {
     pub label: String,
     pub target_level: String,
-    pub target_spawn: [u32; 2],
+    pub target_spawn: [f32; 2],
     pub auto_enter: bool,
 }
 
@@ -45,6 +62,37 @@ pub(crate) struct LevelWalkability {
 }
 
 impl LevelWalkability {
+    /// Build pixel-accurate walkability directly from a top-down mask PNG
+    /// (white / bright pixels = walkable, dark / black pixels = blocked).
+    pub(crate) fn from_walkmask_image(image: &Image, world_size: [f32; 2]) -> Self {
+        let width = image.width();
+        let height = image.height();
+        let tile_w = world_size[0] / width.max(1) as f32;
+        let tile_h = world_size[1] / height.max(1) as f32;
+        let mut walkable = vec![false; (width * height) as usize];
+        for ty in 0..height {
+            let py = height - 1 - ty; // flip PNG top-down Y to Bevy bottom-up world Y
+            for tx in 0..width {
+                let is_open = image.get_color_at(tx, py).ok().is_some_and(|c| {
+                    let s = c.to_srgba();
+                    (s.red + s.green + s.blue) / 3.0 >= 0.5
+                });
+                walkable[(ty * width + tx) as usize] = is_open;
+            }
+        }
+        Self {
+            width,
+            height,
+            tile_w,
+            tile_h,
+            walkable,
+        }
+    }
+
+    pub(crate) fn world_bounds(&self) -> Vec2 {
+        Vec2::new(self.width as f32 * self.tile_w, self.height as f32 * self.tile_h)
+    }
+
     pub(crate) fn is_world_walkable(&self, world_pos: Vec2) -> bool {
         let fx = world_pos.x / self.tile_w + self.width as f32 / 2.0;
         let fy = world_pos.y / self.tile_h + self.height as f32 / 2.0;
@@ -58,12 +106,17 @@ impl LevelWalkability {
 
     pub(crate) fn is_footprint_walkable(&self, center: Vec2) -> bool {
         let r = PLAYER_FOOTPRINT_RADIUS;
+        let d = r * std::f32::consts::FRAC_1_SQRT_2;
         for off in [
-            Vec2::new(0.0, 0.0),
+            Vec2::ZERO,
             Vec2::new(r, 0.0),
             Vec2::new(-r, 0.0),
             Vec2::new(0.0, r),
             Vec2::new(0.0, -r),
+            Vec2::new(d, d),
+            Vec2::new(-d, d),
+            Vec2::new(d, -d),
+            Vec2::new(-d, -d),
         ] {
             if !self.is_world_walkable(center + off) {
                 return false;
@@ -193,20 +246,61 @@ fn animate_training_dummies(
     }
 }
 
+#[derive(Asset, TypePath, Debug, Clone)]
+pub(crate) struct WalkmaskAsset {
+    pub image: Image,
+}
+
+#[derive(Default, TypePath)]
+pub(crate) struct WalkmaskLoader;
+
+impl AssetLoader for WalkmaskLoader {
+    type Asset = WalkmaskAsset;
+    type Settings = ();
+    type Error = std::io::Error;
+
+    async fn load(
+        &self,
+        reader: &mut dyn Reader,
+        _settings: &(),
+        _load_context: &mut LoadContext<'_>,
+    ) -> Result<Self::Asset, Self::Error> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        let image = Image::from_buffer(
+            &bytes,
+            ImageType::Extension("png"),
+            CompressedImageFormats::NONE,
+            true,
+            ImageSampler::Default,
+            RenderAssetUsages::MAIN_WORLD,
+        )
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        Ok(WalkmaskAsset { image })
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &["png"]
+    }
+}
+
 #[derive(Resource)]
 struct PendingWorldLevel {
     definition: Handle<LevelDefinition>,
     path: String,
-    override_spawn: Option<[u32; 2]>,
+    override_spawn: Option<[f32; 2]>,
     tileset_handles: Vec<Handle<TilesetDefinition>>,
     tilesets_requested: bool,
+    scene_bg: Option<Handle<Image>>,
+    scene_walkmask: Option<Handle<WalkmaskAsset>>,
+    scene_fg: Option<Handle<Image>>,
 }
 
 impl PendingWorldLevel {
     fn new(
         asset_server: &AssetServer,
         path: String,
-        override_spawn: Option<[u32; 2]>,
+        override_spawn: Option<[f32; 2]>,
     ) -> Self {
         Self {
             definition: asset_server.load(path.clone()),
@@ -214,6 +308,9 @@ impl PendingWorldLevel {
             override_spawn,
             tileset_handles: Vec::new(),
             tilesets_requested: false,
+            scene_bg: None,
+            scene_walkmask: None,
+            scene_fg: None,
         }
     }
 }
@@ -222,20 +319,16 @@ impl PendingWorldLevel {
 struct ActiveWorldLevel {
     _definition: Handle<LevelDefinition>,
     _tilesets: Vec<Handle<TilesetDefinition>>,
+    _scene_images: Vec<Handle<Image>>,
+    _walkmask: Option<Handle<WalkmaskAsset>>,
     _path: String,
-}
-
-fn tile_to_world(x: u32, y: u32, size: [u32; 2], tile_size: [u32; 2]) -> Vec2 {
-    Vec2::new(
-        (x as f32 + 0.5 - size[0] as f32 / 2.0) * tile_size[0] as f32,
-        (y as f32 + 0.5 - size[1] as f32 / 2.0) * tile_size[1] as f32,
-    )
 }
 
 fn setup(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
+    registry: Res<ItemRegistry>,
     level: Res<GameLevel>,
 ) {
     match level.as_ref() {
@@ -250,6 +343,7 @@ fn setup(
                 asset_server.load(enemy::WOLF_TEXTURE_PATH),
                 &mut layouts,
                 &props,
+                &registry,
             );
         }
     }
@@ -261,6 +355,8 @@ fn setup_loaded_world(
     asset_server: Res<AssetServer>,
     definitions: Res<Assets<LevelDefinition>>,
     tileset_assets: Res<Assets<TilesetDefinition>>,
+    walkmask_assets: Res<Assets<WalkmaskAsset>>,
+    registry: Res<ItemRegistry>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     mut quest_journal: Option<ResMut<QuestJournal>>,
     mut player: Query<&mut Transform, With<Player>>,
@@ -278,54 +374,124 @@ fn setup_loaded_world(
         return;
     };
 
-    // Stage 2: preload all declared .tileset.ron manifests before spawning the world
-    if !pending.tilesets_requested {
-        pending.tilesets_requested = true;
-        pending.tileset_handles = definition
-            .tilesets
-            .iter()
-            .map(|p| asset_server.load(p.clone()))
-            .collect();
-        if !pending.tileset_handles.is_empty() {
+    let mut scene_images = Vec::new();
+    let mut active_walkmask = None;
+    let mut loaded_tilesets = HashMap::new();
+
+    if let Some(scene) = &definition.scene {
+        // Option B: Painted background PNG + CPU-decoded pixel walkability mask
+        if pending.scene_walkmask.is_none() {
+            pending.scene_bg = Some(asset_server.load(scene.background.clone()));
+            pending.scene_walkmask = Some(asset_server.load(scene.walkmask.clone()));
+            pending.scene_fg = scene
+                .foreground
+                .as_ref()
+                .map(|p| asset_server.load(p.clone()));
             return;
         }
-    }
-
-    // Wait until every preloaded tileset manifest is ready
-    let mut loaded_tilesets = HashMap::new();
-    for handle in &pending.tileset_handles {
-        match tileset_assets.get(handle) {
-            Some(ts) => {
-                // Ensure the tileset texture begins loading immediately
-                let _ = asset_server.load::<Image>(&ts.texture);
-                loaded_tilesets.insert(ts.id.clone(), ts);
+        let walk_handle = pending.scene_walkmask.as_ref().unwrap();
+        let Some(walk_asset) = walkmask_assets.get(walk_handle) else {
+            if let LoadState::Failed(error) = asset_server.load_state(walk_handle.id()) {
+                error!(
+                    "Failed to load walkmask for level '{}': {error}",
+                    pending.path
+                );
+                commands.remove_resource::<PendingWorldLevel>();
             }
-            None => {
-                if let LoadState::Failed(error) = asset_server.load_state(handle.id()) {
-                    error!(
-                        "Failed to preload tileset for level '{}': {error}",
-                        pending.path
-                    );
-                    commands.remove_resource::<PendingWorldLevel>();
-                }
+            return;
+        };
+        let walk_img = &walk_asset.image;
+        let walkability = LevelWalkability::from_walkmask_image(walk_img, scene.world_size);
+        commands.insert_resource(walkability);
+
+        let bg_handle = pending.scene_bg.as_ref().unwrap().clone();
+        commands.spawn((
+            PaintedSceneBackground,
+            Sprite {
+                custom_size: Some(Vec2::from_array(scene.world_size)),
+                ..Sprite::from_image(bg_handle.clone())
+            },
+            Transform::from_xyz(0.0, 0.0, 0.0),
+            LevelScoped,
+        ));
+        scene_images.push(bg_handle);
+        active_walkmask = Some(walk_handle.clone());
+
+        if let Some(fg_handle) = pending.scene_fg.as_ref().cloned() {
+            commands.spawn((
+                Sprite {
+                    custom_size: Some(Vec2::from_array(scene.world_size)),
+                    ..Sprite::from_image(fg_handle.clone())
+                },
+                Transform::from_xyz(0.0, 0.0, 8.0),
+                LevelScoped,
+            ));
+            scene_images.push(fg_handle);
+        }
+
+        info!(
+            "Loaded painted level '{}' ({}) size={:?} mask={}x{} with {} NPC(s), {} quest(s), {} connection(s)",
+            definition.title,
+            pending.path,
+            scene.world_size,
+            walk_img.width(),
+            walk_img.height(),
+            definition.npcs.len(),
+            definition.quests.len(),
+            definition.connections.len()
+        );
+    } else {
+        // Legacy tilemap path: preload all declared .tileset.ron manifests before spawning
+        if !pending.tilesets_requested {
+            pending.tilesets_requested = true;
+            pending.tileset_handles = definition
+                .tilesets
+                .iter()
+                .map(|p| asset_server.load(p.clone()))
+                .collect();
+            if !pending.tileset_handles.is_empty() {
                 return;
             }
         }
+
+        for handle in &pending.tileset_handles {
+            match tileset_assets.get(handle) {
+                Some(ts) => {
+                    let _ = asset_server.load::<Image>(&ts.texture);
+                    loaded_tilesets.insert(ts.id.clone(), ts);
+                }
+                None => {
+                    if let LoadState::Failed(error) = asset_server.load_state(handle.id()) {
+                        error!(
+                            "Failed to preload tileset for level '{}': {error}",
+                            pending.path
+                        );
+                        commands.remove_resource::<PendingWorldLevel>();
+                    }
+                    return;
+                }
+            }
+        }
+
+        info!(
+            "Loaded level '{}' ({}) meta={:?} with {} tileset(s), {} NPC(s), {} quest(s), {} connection(s)",
+            definition.title,
+            pending.path,
+            definition.metadata,
+            loaded_tilesets.len(),
+            definition.npcs.len(),
+            definition.quests.len(),
+            definition.connections.len()
+        );
+
+        let walkability =
+            tilemap::render_level(&mut commands, &asset_server, definition, &loaded_tilesets);
+        commands.insert_resource(walkability);
     }
 
-    info!(
-        "Loaded level '{}' ({}) meta={:?} with {} tileset(s), {} NPC(s), {} quest(s), {} connection(s)",
-        definition.title,
-        pending.path,
-        definition.metadata,
-        loaded_tilesets.len(),
-        definition.npcs.len(),
-        definition.quests.len(),
-        definition.connections.len()
-    );
-
-    let walkability = tilemap::render_level(&mut commands, &asset_server, definition, &loaded_tilesets);
-    commands.insert_resource(walkability);
+    if let Err(err) = definition.validate_against_catalog(&registry) {
+        warn!("{err}");
+    }
 
     // Level title banner (top-right)
     commands.spawn((
@@ -363,7 +529,7 @@ fn setup_loaded_world(
     // Place player at portal override spawn if transitioning, else PlayerSpawn entity
     let mut spawn_pos = None;
     for entity in &definition.entities {
-        let pos = tile_to_world(entity.x, entity.y, definition.size, definition.tile_size);
+        let pos = definition.point_to_world(entity.x, entity.y);
         match entity.kind {
             EntityKind::PlayerSpawn => spawn_pos = Some(pos),
             EntityKind::Wolf => {
@@ -385,15 +551,21 @@ fn setup_loaded_world(
                             )
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.5),
+                        YSorted { foot_offset: 24.0 },
                         Chest {
                             kind: ChestKind::Weapons,
-                            label: "Campsite Chest".into(),
-                            contents: vec![
-                                ItemId::Hand(HandItem::VikingBeardedAxe),
-                                ItemId::Hand(HandItem::NordicHuntingBow),
-                                ItemId::Clothing(ClothingItem::WoolBaseShirt),
-                                ItemId::Clothing(ClothingItem::RangerGreaves),
-                            ],
+                            label: entity
+                                .label
+                                .clone()
+                                .unwrap_or_else(|| "Campsite Chest".into()),
+                            contents: entity.items.clone().unwrap_or_else(|| {
+                                vec![
+                                    ItemId::new("viking_bearded_axe"),
+                                    ItemId::new("nordic_hunting_bow"),
+                                    ItemId::new("wool_base_shirt"),
+                                    ItemId::new("ranger_greaves"),
+                                ]
+                            }),
                             opened: false,
                         },
                         LevelScoped,
@@ -414,14 +586,20 @@ fn setup_loaded_world(
                             )
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.5),
+                        YSorted { foot_offset: 24.0 },
                         Chest {
                             kind: ChestKind::Weapons,
-                            label: "Hall Armory Chest".into(),
-                            contents: vec![
-                                ItemId::Hand(HandItem::ValkyrieIronShield),
-                                ItemId::Hand(HandItem::FrostLantern),
-                                ItemId::Clothing(ClothingItem::NordicSpangenhelm),
-                            ],
+                            label: entity
+                                .label
+                                .clone()
+                                .unwrap_or_else(|| "Hall Armory Chest".into()),
+                            contents: entity.items.clone().unwrap_or_else(|| {
+                                vec![
+                                    ItemId::new("valkyrie_iron_shield"),
+                                    ItemId::new("frost_lantern"),
+                                    ItemId::new("nordic_spangenhelm"),
+                                ]
+                            }),
                             opened: false,
                         },
                         LevelScoped,
@@ -442,14 +620,20 @@ fn setup_loaded_world(
                             )
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.5),
+                        YSorted { foot_offset: 24.0 },
                         Chest {
                             kind: ChestKind::Clothing,
-                            label: "Hall Wardrobe Chest".into(),
-                            contents: vec![
-                                ItemId::Clothing(ClothingItem::ChainmailHauberk),
-                                ItemId::Clothing(ClothingItem::WolfpeltHood),
-                                ItemId::Clothing(ClothingItem::IronshodBoots),
-                            ],
+                            label: entity
+                                .label
+                                .clone()
+                                .unwrap_or_else(|| "Hall Wardrobe Chest".into()),
+                            contents: entity.items.clone().unwrap_or_else(|| {
+                                vec![
+                                    ItemId::new("chainmail_hauberk"),
+                                    ItemId::new("wolfpelt_hood"),
+                                    ItemId::new("ironshod_boots"),
+                                ]
+                            }),
                             opened: false,
                         },
                         LevelScoped,
@@ -470,10 +654,21 @@ fn setup_loaded_world(
                             )
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.5),
+                        YSorted { foot_offset: 24.0 },
                         Chest {
                             kind: ChestKind::Weapons,
-                            label: "Weapons Chest".into(),
-                            contents: HandItem::ALL.into_iter().map(ItemId::Hand).collect(),
+                            label: entity
+                                .label
+                                .clone()
+                                .unwrap_or_else(|| "Weapons Chest".into()),
+                            contents: entity.items.clone().unwrap_or_else(|| {
+                                registry
+                                    .all_ids()
+                                    .iter()
+                                    .filter(|id| registry.handedness(id).is_some())
+                                    .cloned()
+                                    .collect()
+                            }),
                             opened: false,
                         },
                         LevelScoped,
@@ -494,13 +689,21 @@ fn setup_loaded_world(
                             )
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.5),
+                        YSorted { foot_offset: 24.0 },
                         Chest {
                             kind: ChestKind::Clothing,
-                            label: "Clothing Chest".into(),
-                            contents: ClothingItem::ALL
-                                .into_iter()
-                                .map(ItemId::Clothing)
-                                .collect(),
+                            label: entity
+                                .label
+                                .clone()
+                                .unwrap_or_else(|| "Clothing Chest".into()),
+                            contents: entity.items.clone().unwrap_or_else(|| {
+                                registry
+                                    .all_ids()
+                                    .iter()
+                                    .filter(|id| registry.clothing_slot(id).is_some())
+                                    .cloned()
+                                    .collect()
+                            }),
                             opened: false,
                         },
                         LevelScoped,
@@ -515,6 +718,7 @@ fn setup_loaded_world(
                             ..Sprite::from_image(props.weapon_rack.clone())
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.4),
+                        YSorted { foot_offset: 24.0 },
                         LevelScoped,
                     ));
                 }
@@ -527,6 +731,7 @@ fn setup_loaded_world(
                             ..Sprite::from_image(props.outfit_stand.clone())
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.4),
+                        YSorted { foot_offset: 24.0 },
                         LevelScoped,
                     ));
                 }
@@ -539,6 +744,7 @@ fn setup_loaded_world(
                             ..Sprite::from_image(props.training_dummy.clone())
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.45),
+                        YSorted { foot_offset: 26.0 },
                         Attackable,
                         TrainingDummy::default(),
                         LevelScoped,
@@ -559,6 +765,7 @@ fn setup_loaded_world(
                             )
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.45),
+                        YSorted { foot_offset: 24.0 },
                         AnimatedProp {
                             timer: Timer::from_seconds(0.14, TimerMode::Repeating),
                             frames: 3,
@@ -581,6 +788,7 @@ fn setup_loaded_world(
                             )
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.4),
+                        YSorted { foot_offset: 20.0 },
                         LevelScoped,
                     ));
                 }
@@ -599,6 +807,7 @@ fn setup_loaded_world(
                             )
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.4),
+                        YSorted { foot_offset: 20.0 },
                         LevelScoped,
                     ));
                 }
@@ -617,6 +826,7 @@ fn setup_loaded_world(
                             )
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.35),
+                        YSorted { foot_offset: 22.0 },
                         LevelScoped,
                     ));
                 }
@@ -635,6 +845,7 @@ fn setup_loaded_world(
                             )
                         },
                         Transform::from_xyz(pos.x, pos.y, 1.35),
+                        YSorted { foot_offset: 22.0 },
                         LevelScoped,
                     ));
                 }
@@ -644,7 +855,7 @@ fn setup_loaded_world(
 
     // Spawn NPCs with floating quest marker indicators
     for npc_def in &definition.npcs {
-        let pos = tile_to_world(npc_def.x, npc_def.y, definition.size, definition.tile_size);
+        let pos = definition.point_to_world(npc_def.x, npc_def.y);
         let npc_entity = commands
             .spawn((
                 Sprite {
@@ -652,6 +863,7 @@ fn setup_loaded_world(
                     ..Sprite::from_image(asset_server.load(npc_def.appearance.texture_path()))
                 },
                 Transform::from_xyz(pos.x, pos.y, 1.9),
+                YSorted { foot_offset: 32.0 },
                 Npc {
                     id: npc_def.id.clone(),
                     name: npc_def.name.clone(),
@@ -677,7 +889,7 @@ fn setup_loaded_world(
 
     // Spawn level connections (portals / doors)
     for conn in &definition.connections {
-        let pos = tile_to_world(conn.x, conn.y, definition.size, definition.tile_size);
+        let pos = definition.point_to_world(conn.x, conn.y);
         commands.spawn((
             Transform::from_xyz(pos.x, pos.y, 1.6),
             LevelPortal {
@@ -698,7 +910,7 @@ fn setup_loaded_world(
 
     let final_spawn = pending
         .override_spawn
-        .map(|[sx, sy]| tile_to_world(sx, sy, definition.size, definition.tile_size))
+        .map(|[sx, sy]| definition.point_to_world(sx, sy))
         .or(spawn_pos);
     if let Some(pos) = final_spawn {
         if let Ok(mut transform) = player.single_mut() {
@@ -711,6 +923,8 @@ fn setup_loaded_world(
     commands.insert_resource(ActiveWorldLevel {
         _definition: pending.definition.clone(),
         _tilesets: pending.tileset_handles.clone(),
+        _scene_images: scene_images,
+        _walkmask: active_walkmask,
         _path: pending.path.clone(),
     });
     commands.remove_resource::<PendingWorldLevel>();
@@ -790,6 +1004,8 @@ impl Plugin for WorldPlugin {
             .register_asset_loader(LevelDefinitionLoader)
             .init_asset::<TilesetDefinition>()
             .register_asset_loader(TilesetDefinitionLoader)
+            .init_asset::<WalkmaskAsset>()
+            .register_asset_loader(WalkmaskLoader)
             .add_plugins(TilemapPlugin)
             .add_systems(Startup, setup)
             .add_systems(
@@ -801,7 +1017,8 @@ impl Plugin for WorldPlugin {
                     animate_props,
                     animate_training_dummies,
                 ),
-            );
+            )
+            .add_systems(PostUpdate, update_y_sorting);
     }
 }
 
@@ -810,11 +1027,10 @@ mod tests {
     use super::*;
     use crate::inventory::Chest;
     use bevy::asset::{AssetApp, AssetPlugin};
-    use bevy_ecs_tilemap::prelude::TileStorage;
     use std::time::Duration;
 
     #[test]
-    fn loads_hearthstead_crossing_with_tileset_npcs_and_transitions_to_longhouse() {
+    fn loads_hearthstead_crossing_with_painted_scene_and_transitions_to_longhouse() {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Image>()
@@ -823,16 +1039,23 @@ mod tests {
             .register_asset_loader(LevelDefinitionLoader)
             .init_asset::<TilesetDefinition>()
             .register_asset_loader(TilesetDefinitionLoader)
+            .init_asset::<WalkmaskAsset>()
+            .register_asset_loader(WalkmaskLoader)
             .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ItemRegistry>()
             .init_resource::<QuestJournal>()
             .insert_resource(GameLevel::Ron("levels/intro.ron".into()))
             .add_systems(Startup, setup)
             .add_systems(Update, (setup_loaded_world, check_level_portals).chain());
+        let registry = app.world().resource::<ItemRegistry>().clone();
         let player = app
             .world_mut()
             .spawn((
                 Player::new(&GameLevel::Ron("levels/intro.ron".into())),
-                crate::inventory::Inventory::starter(&GameLevel::Ron("levels/intro.ron".into())),
+                crate::inventory::Inventory::starter(
+                    &GameLevel::Ron("levels/intro.ron".into()),
+                    &registry,
+                ),
                 Transform::default(),
             ))
             .id();
@@ -846,14 +1069,45 @@ mod tests {
         }
 
         let world = app.world_mut();
+        if world.get_resource::<ActiveWorldLevel>().is_none() {
+            let asset_server = world.resource::<AssetServer>();
+            let pending = world.get_resource::<PendingWorldLevel>();
+            let def_state = pending.map(|p| asset_server.load_state(p.definition.id()));
+            let mask_state = pending
+                .and_then(|p| p.scene_walkmask.as_ref())
+                .map(|h| asset_server.load_state(h.id()));
+            panic!("ActiveWorldLevel missing! def_state={def_state:?} mask_state={mask_state:?}");
+        }
         assert!(world.get_resource::<ActiveWorldLevel>().is_some());
-        let mut wolves = world.query::<&enemy::Enemy>();
-        assert_eq!(wolves.iter(world).count(), 2);
-        let mut npcs = world.query::<&Npc>();
-        assert_eq!(npcs.iter(world).count(), 2);
+        let mut bg_q = world.query::<&PaintedSceneBackground>();
+        assert_eq!(bg_q.iter(world).count(), 1);
+        let walkability = world.resource::<LevelWalkability>().clone();
+        assert_eq!(walkability.world_bounds(), Vec2::new(1920.0, 1440.0));
+
+        // Player, wolves, NPCs, chests, and portal must all sit on walkable mask pixels
+        let p_pos = world.get::<Transform>(player).unwrap().translation.truncate();
+        assert!(walkability.is_footprint_walkable(p_pos), "player spawn blocked: {p_pos}");
+
+        let mut wolves = world.query::<(&enemy::Enemy, &Transform)>();
+        let wolf_positions: Vec<_> = wolves.iter(world).map(|(_, t)| t.translation.truncate()).collect();
+        assert_eq!(wolf_positions.len(), 2);
+        for wp in wolf_positions {
+            assert!(walkability.is_footprint_walkable(wp), "wolf spawn blocked: {wp}");
+        }
+
+        let mut npcs = world.query::<(&Npc, &Transform)>();
+        let npc_positions: Vec<_> = npcs.iter(world).map(|(_, t)| t.translation.truncate()).collect();
+        assert_eq!(npc_positions.len(), 2);
+        for np in npc_positions {
+            assert!(walkability.is_footprint_walkable(np), "npc spawn blocked: {np}");
+        }
+
         let mut portals = world.query::<(&LevelPortal, &Transform)>();
         let portal_pos = portals.single(world).unwrap().1.translation.truncate();
-        assert!(world.get_resource::<LevelWalkability>().is_some());
+        assert!(walkability.is_footprint_walkable(portal_pos), "portal blocked: {portal_pos}");
+        // River water outside the bridge (upper center-right) must be blocked
+        let river_world = Vec2::new(1240.0 - 960.0, 720.0 - 460.0);
+        assert!(!walkability.is_world_walkable(river_world), "river should be blocked");
         assert_eq!(world.resource::<QuestJournal>().order.len(), 2);
 
         // Move Cassian to the longhouse doorway, finish cooldown, and enter!
@@ -879,16 +1133,87 @@ mod tests {
         }
 
         let world = app.world_mut();
+        if world.get_resource::<ActiveWorldLevel>().is_none() {
+            let asset_server = world.resource::<AssetServer>();
+            let pending = world.get_resource::<PendingWorldLevel>();
+            let def_state = pending.map(|p| asset_server.load_state(p.definition.id()));
+            let mask_state = pending
+                .and_then(|p| p.scene_walkmask.as_ref())
+                .map(|h| asset_server.load_state(h.id()));
+            panic!("ActiveWorldLevel missing! def_state={def_state:?} mask_state={mask_state:?}");
+        }
         assert!(world.get_resource::<ActiveWorldLevel>().is_some());
-        let mut npcs = world.query::<&Npc>();
-        assert_eq!(npcs.iter(world).count(), 2);
+        let mut bg_q = world.query::<&PaintedSceneBackground>();
+        assert_eq!(bg_q.iter(world).count(), 1);
+        let int_walk = world.resource::<LevelWalkability>().clone();
+        assert_eq!(int_walk.world_bounds(), Vec2::new(1536.0, 1152.0));
+        let mut npcs = world.query::<(&Npc, &Transform)>();
+        let int_npcs: Vec<_> = npcs.iter(world).map(|(_, t)| t.translation.truncate()).collect();
+        assert_eq!(int_npcs.len(), 2);
+        for np in int_npcs {
+            assert!(int_walk.is_footprint_walkable(np), "interior npc blocked: {np}");
+        }
         let mut wolves = world.query::<&enemy::Enemy>();
         assert_eq!(wolves.iter(world).count(), 0);
-        let mut chests = world.query::<&Chest>();
-        assert_eq!(chests.iter(world).count(), 2);
+        let mut chests = world.query::<(&Chest, &Transform)>();
+        let int_chests: Vec<_> = chests.iter(world).map(|(_, t)| t.translation.truncate()).collect();
+        assert_eq!(int_chests.len(), 2);
+        for cp in int_chests {
+            assert!(int_walk.is_footprint_walkable(cp), "interior chest blocked: {cp}");
+        }
+        // Central stone hearth trough must be blocked
+        let hearth_world = Vec2::new(720.0 - 768.0, 576.0 - 530.0);
+        assert!(!int_walk.is_world_walkable(hearth_world), "hearth should be blocked");
         // Preserved Cassian's persistent quest journal + inventory across level transition!
         assert_eq!(world.resource::<QuestJournal>().order.len(), 3);
-        let mut maps = world.query::<&TileStorage>();
-        assert!(maps.iter(world).count() >= 3);
+    }
+
+    #[test]
+    fn walkmask_flips_top_down_pixels_and_checks_nine_point_footprint() {
+        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+        // 4x4 mask: top row (y=0 in PNG) is WHITE (walkable), bottom row (y=3 in PNG) is BLACK (blocked)
+        let mut data = Vec::with_capacity(4 * 4 * 4);
+        for py in 0..4u32 {
+            for _px in 0..4u32 {
+                let v = if py <= 1 { 255u8 } else { 0u8 };
+                data.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let img = Image::new(
+            Extent3d { width: 4, height: 4, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            data,
+            TextureFormat::Rgba8UnormSrgb,
+            Default::default(),
+        );
+        let map = LevelWalkability::from_walkmask_image(&img, [400.0, 400.0]);
+        assert_eq!(map.world_bounds(), Vec2::new(400.0, 400.0));
+        // Top of world (positive Y) corresponds to top PNG rows -> walkable
+        assert!(map.is_world_walkable(Vec2::new(0.0, 120.0)));
+        assert!(map.is_footprint_walkable(Vec2::new(0.0, 120.0)));
+        // Bottom of world (negative Y) corresponds to bottom PNG rows -> blocked
+        assert!(!map.is_world_walkable(Vec2::new(0.0, -120.0)));
+        // Border straddling blocked half fails footprint check
+        assert!(!map.is_footprint_walkable(Vec2::new(0.0, 4.0)));
+        // Out of bounds is blocked
+        assert!(!map.is_world_walkable(Vec2::new(250.0, 120.0)));
+    }
+
+    #[test]
+    fn y_sorting_draws_lower_entities_in_front() {
+        let mut app = App::new();
+        app.add_systems(Update, update_y_sorting);
+        let back = app
+            .world_mut()
+            .spawn((Transform::from_xyz(0.0, 150.0, 1.0), YSorted { foot_offset: 32.0 }))
+            .id();
+        let front = app
+            .world_mut()
+            .spawn((Transform::from_xyz(0.0, -50.0, 1.0), YSorted { foot_offset: 32.0 }))
+            .id();
+        app.update();
+        let back_z = app.world().get::<Transform>(back).unwrap().translation.z;
+        let front_z = app.world().get::<Transform>(front).unwrap().translation.z;
+        assert!(front_z > back_z, "expected front_z ({front_z}) > back_z ({back_z})");
     }
 }
