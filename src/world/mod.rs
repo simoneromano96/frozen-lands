@@ -94,14 +94,14 @@ impl PropAssets {
         layouts: &mut Assets<TextureAtlasLayout>,
     ) -> Self {
         let two_col_layout = layouts.add(TextureAtlasLayout::from_grid(
-            UVec2::splat(64),
+            UVec2::splat(128),
             2,
             1,
             None,
             None,
         ));
         let brazier_layout = layouts.add(TextureAtlasLayout::from_grid(
-            UVec2::splat(64),
+            UVec2::splat(128),
             3,
             1,
             None,
@@ -125,14 +125,14 @@ impl PropAssets {
     #[cfg(test)]
     pub(super) fn placeholder(layouts: &mut Assets<TextureAtlasLayout>) -> Self {
         let two_col_layout = layouts.add(TextureAtlasLayout::from_grid(
-            UVec2::splat(64),
+            UVec2::splat(128),
             2,
             1,
             None,
             None,
         ));
         let brazier_layout = layouts.add(TextureAtlasLayout::from_grid(
-            UVec2::splat(64),
+            UVec2::splat(128),
             3,
             1,
             None,
@@ -372,13 +372,16 @@ fn setup_loaded_world(
             EntityKind::CampsiteChest => {
                 if let Some(props) = &props {
                     commands.spawn((
-                        Sprite::from_atlas_image(
-                            props.weapons_chest_image.clone(),
-                            TextureAtlas {
-                                layout: props.chest_layout.clone(),
-                                index: 0,
-                            },
-                        ),
+                        Sprite {
+                            custom_size: Some(Vec2::splat(64.0)),
+                            ..Sprite::from_atlas_image(
+                                props.weapons_chest_image.clone(),
+                                TextureAtlas {
+                                    layout: props.chest_layout.clone(),
+                                    index: 0,
+                                },
+                            )
+                        },
                         Transform::from_xyz(pos.x, pos.y, 1.5),
                         Chest {
                             kind: ChestKind::Weapons,
@@ -397,13 +400,16 @@ fn setup_loaded_world(
             EntityKind::HallArmoryChest => {
                 if let Some(props) = &props {
                     commands.spawn((
-                        Sprite::from_atlas_image(
-                            props.weapons_chest_image.clone(),
-                            TextureAtlas {
-                                layout: props.chest_layout.clone(),
-                                index: 0,
-                            },
-                        ),
+                        Sprite {
+                            custom_size: Some(Vec2::splat(64.0)),
+                            ..Sprite::from_atlas_image(
+                                props.weapons_chest_image.clone(),
+                                TextureAtlas {
+                                    layout: props.chest_layout.clone(),
+                                    index: 0,
+                                },
+                            )
+                        },
                         Transform::from_xyz(pos.x, pos.y, 1.5),
                         Chest {
                             kind: ChestKind::Weapons,
@@ -422,13 +428,16 @@ fn setup_loaded_world(
             EntityKind::HallWardrobeChest => {
                 if let Some(props) = &props {
                     commands.spawn((
-                        Sprite::from_atlas_image(
-                            props.clothing_chest_image.clone(),
-                            TextureAtlas {
-                                layout: props.chest_layout.clone(),
-                                index: 0,
-                            },
-                        ),
+                        Sprite {
+                            custom_size: Some(Vec2::splat(64.0)),
+                            ..Sprite::from_atlas_image(
+                                props.clothing_chest_image.clone(),
+                                TextureAtlas {
+                                    layout: props.chest_layout.clone(),
+                                    index: 0,
+                                },
+                            )
+                        },
                         Transform::from_xyz(pos.x, pos.y, 1.5),
                         Chest {
                             kind: ChestKind::Clothing,
@@ -447,13 +456,16 @@ fn setup_loaded_world(
             EntityKind::WeaponsChest => {
                 if let Some(props) = &props {
                     commands.spawn((
-                        Sprite::from_atlas_image(
-                            props.weapons_chest_image.clone(),
-                            TextureAtlas {
-                                layout: props.chest_layout.clone(),
-                                index: 0,
-                            },
-                        ),
+                        Sprite {
+                            custom_size: Some(Vec2::splat(64.0)),
+                            ..Sprite::from_atlas_image(
+                                props.weapons_chest_image.clone(),
+                                TextureAtlas {
+                                    layout: props.chest_layout.clone(),
+                                    index: 0,
+                                },
+                            )
+                        },
                         Transform::from_xyz(pos.x, pos.y, 1.5),
                         Chest {
                             kind: ChestKind::Weapons,
@@ -468,13 +480,16 @@ fn setup_loaded_world(
             EntityKind::ClothingChest => {
                 if let Some(props) = &props {
                     commands.spawn((
-                        Sprite::from_atlas_image(
-                            props.clothing_chest_image.clone(),
-                            TextureAtlas {
-                                layout: props.chest_layout.clone(),
-                                index: 0,
-                            },
-                        ),
+                        Sprite {
+                            custom_size: Some(Vec2::splat(64.0)),
+                            ..Sprite::from_atlas_image(
+                                props.clothing_chest_image.clone(),
+                                TextureAtlas {
+                                    layout: props.chest_layout.clone(),
+                                    index: 0,
+                                },
+                            )
+                        },
                         Transform::from_xyz(pos.x, pos.y, 1.5),
                         Chest {
                             kind: ChestKind::Clothing,
@@ -492,7 +507,10 @@ fn setup_loaded_world(
             EntityKind::WeaponRack => {
                 if let Some(props) = &props {
                     commands.spawn((
-                        Sprite::from_image(props.weapon_rack.clone()),
+                        Sprite {
+                            custom_size: Some(Vec2::splat(64.0)),
+                            ..Sprite::from_image(props.weapon_rack.clone())
+                        },
                         Transform::from_xyz(pos.x, pos.y, 1.4),
                         LevelScoped,
                     ));
@@ -501,7 +519,10 @@ fn setup_loaded_world(
             EntityKind::OutfitStand => {
                 if let Some(props) = &props {
                     commands.spawn((
-                        Sprite::from_image(props.outfit_stand.clone()),
+                        Sprite {
+                            custom_size: Some(Vec2::splat(64.0)),
+                            ..Sprite::from_image(props.outfit_stand.clone())
+                        },
                         Transform::from_xyz(pos.x, pos.y, 1.4),
                         LevelScoped,
                     ));
@@ -510,7 +531,10 @@ fn setup_loaded_world(
             EntityKind::TrainingDummy => {
                 if let Some(props) = &props {
                     commands.spawn((
-                        Sprite::from_image(props.training_dummy.clone()),
+                        Sprite {
+                            custom_size: Some(Vec2::splat(64.0)),
+                            ..Sprite::from_image(props.training_dummy.clone())
+                        },
                         Transform::from_xyz(pos.x, pos.y, 1.45),
                         Attackable,
                         TrainingDummy::default(),
@@ -521,13 +545,16 @@ fn setup_loaded_world(
             EntityKind::Brazier => {
                 if let Some(props) = &props {
                     commands.spawn((
-                        Sprite::from_atlas_image(
-                            props.brazier_image.clone(),
-                            TextureAtlas {
-                                layout: props.brazier_layout.clone(),
-                                index: 0,
-                            },
-                        ),
+                        Sprite {
+                            custom_size: Some(Vec2::splat(64.0)),
+                            ..Sprite::from_atlas_image(
+                                props.brazier_image.clone(),
+                                TextureAtlas {
+                                    layout: props.brazier_layout.clone(),
+                                    index: 0,
+                                },
+                            )
+                        },
                         Transform::from_xyz(pos.x, pos.y, 1.45),
                         AnimatedProp {
                             timer: Timer::from_seconds(0.14, TimerMode::Repeating),
@@ -540,13 +567,16 @@ fn setup_loaded_world(
             EntityKind::Crate => {
                 if let Some(props) = &props {
                     commands.spawn((
-                        Sprite::from_atlas_image(
-                            props.crates_barrels.clone(),
-                            TextureAtlas {
-                                layout: props.two_col_layout.clone(),
-                                index: 0,
-                            },
-                        ),
+                        Sprite {
+                            custom_size: Some(Vec2::splat(64.0)),
+                            ..Sprite::from_atlas_image(
+                                props.crates_barrels.clone(),
+                                TextureAtlas {
+                                    layout: props.two_col_layout.clone(),
+                                    index: 0,
+                                },
+                            )
+                        },
                         Transform::from_xyz(pos.x, pos.y, 1.4),
                         LevelScoped,
                     ));
@@ -555,13 +585,16 @@ fn setup_loaded_world(
             EntityKind::Barrel => {
                 if let Some(props) = &props {
                     commands.spawn((
-                        Sprite::from_atlas_image(
-                            props.crates_barrels.clone(),
-                            TextureAtlas {
-                                layout: props.two_col_layout.clone(),
-                                index: 1,
-                            },
-                        ),
+                        Sprite {
+                            custom_size: Some(Vec2::splat(64.0)),
+                            ..Sprite::from_atlas_image(
+                                props.crates_barrels.clone(),
+                                TextureAtlas {
+                                    layout: props.two_col_layout.clone(),
+                                    index: 1,
+                                },
+                            )
+                        },
                         Transform::from_xyz(pos.x, pos.y, 1.4),
                         LevelScoped,
                     ));
@@ -570,13 +603,16 @@ fn setup_loaded_world(
             EntityKind::IceCrystal => {
                 if let Some(props) = &props {
                     commands.spawn((
-                        Sprite::from_atlas_image(
-                            props.ice_crystals.clone(),
-                            TextureAtlas {
-                                layout: props.two_col_layout.clone(),
-                                index: 0,
-                            },
-                        ),
+                        Sprite {
+                            custom_size: Some(Vec2::splat(64.0)),
+                            ..Sprite::from_atlas_image(
+                                props.ice_crystals.clone(),
+                                TextureAtlas {
+                                    layout: props.two_col_layout.clone(),
+                                    index: 0,
+                                },
+                            )
+                        },
                         Transform::from_xyz(pos.x, pos.y, 1.35),
                         LevelScoped,
                     ));
@@ -585,13 +621,16 @@ fn setup_loaded_world(
             EntityKind::IceCrystalAlt => {
                 if let Some(props) = &props {
                     commands.spawn((
-                        Sprite::from_atlas_image(
-                            props.ice_crystals.clone(),
-                            TextureAtlas {
-                                layout: props.two_col_layout.clone(),
-                                index: 1,
-                            },
-                        ),
+                        Sprite {
+                            custom_size: Some(Vec2::splat(64.0)),
+                            ..Sprite::from_atlas_image(
+                                props.ice_crystals.clone(),
+                                TextureAtlas {
+                                    layout: props.two_col_layout.clone(),
+                                    index: 1,
+                                },
+                            )
+                        },
                         Transform::from_xyz(pos.x, pos.y, 1.35),
                         LevelScoped,
                     ));
@@ -605,7 +644,10 @@ fn setup_loaded_world(
         let pos = tile_to_world(npc_def.x, npc_def.y, definition.size, definition.tile_size);
         let npc_entity = commands
             .spawn((
-                Sprite::from_image(asset_server.load(npc_def.appearance.texture_path())),
+                Sprite {
+                    custom_size: Some(Vec2::splat(72.0)),
+                    ..Sprite::from_image(asset_server.load(npc_def.appearance.texture_path()))
+                },
                 Transform::from_xyz(pos.x, pos.y, 1.9),
                 Npc {
                     id: npc_def.id.clone(),

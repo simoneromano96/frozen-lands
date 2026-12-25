@@ -16,6 +16,7 @@ fn spawn_layer(
     depth: f32,
     size: TilemapSize,
     tile_size: TilemapTileSize,
+    scale: Vec3,
     tile_at: impl Fn(u32, u32) -> Option<u32>,
 ) {
     let tilemap = commands.spawn((Name::new(name.to_string()), LevelScoped)).id();
@@ -47,7 +48,7 @@ fn spawn_layer(
         texture: TilemapTexture::Single(texture),
         tile_size,
         anchor: TilemapAnchor::Center,
-        transform: Transform::from_xyz(0.0, 0.0, depth),
+        transform: Transform::from_xyz(0.0, 0.0, depth).with_scale(scale),
         ..default()
     });
 }
@@ -64,7 +65,8 @@ pub(super) fn spawn_test_layer(
         texture,
         depth,
         TilemapSize { x: 36, y: 26 },
-        TilemapTileSize { x: 64.0, y: 64.0 },
+        TilemapTileSize { x: 128.0, y: 128.0 },
+        Vec3::new(0.5, 0.5, 1.0),
         tile_at,
     );
 }
@@ -139,10 +141,6 @@ pub(super) fn render_level(
         x: definition.size[0],
         y: definition.size[1],
     };
-    let tile_size = TilemapTileSize {
-        x: definition.tile_size[0] as f32,
-        y: definition.tile_size[1] as f32,
-    };
 
     let mut walkable = vec![true; (size.x * size.y) as usize];
     let mut sorted_layers: Vec<&TileLayer> = definition.layers.iter().collect();
@@ -172,6 +170,16 @@ pub(super) fn render_level(
             }
         }
 
+        let (tex_w, tex_h) = ts_def
+            .map(|ts| (ts.tile_size[0] as f32, ts.tile_size[1] as f32))
+            .unwrap_or((definition.tile_size[0] as f32, definition.tile_size[1] as f32));
+        let tile_size = TilemapTileSize { x: tex_w, y: tex_h };
+        let scale = Vec3::new(
+            definition.tile_size[0] as f32 / tex_w,
+            definition.tile_size[1] as f32 / tex_h,
+            1.0,
+        );
+
         spawn_layer(
             commands,
             &layer.name,
@@ -179,6 +187,7 @@ pub(super) fn render_level(
             layer.depth,
             size,
             tile_size,
+            scale,
             |x, y| indices[(y * size.x + x) as usize],
         );
     }

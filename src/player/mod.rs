@@ -15,7 +15,7 @@ pub(crate) use movement::move_player;
 pub const HERO_NAME: &str = "Cassian";
 pub const HERO_ATLAS_COLUMNS: u32 = 18;
 pub const HERO_ATLAS_ROWS: u32 = 4;
-pub const HERO_FRAME_SIZE: u32 = 64;
+pub const HERO_FRAME_SIZE: u32 = 128;
 
 #[derive(Debug, PartialEq)]
 pub enum Health {
@@ -332,13 +332,16 @@ fn setup(
 
     let player_entity = commands
         .spawn((
-            Sprite::from_atlas_image(
-                base_sheet.clone(),
-                TextureAtlas {
-                    layout: atlas_layout.clone(),
-                    index: 0,
-                },
-            ),
+            Sprite {
+                custom_size: Some(Vec2::splat(72.0)),
+                ..Sprite::from_atlas_image(
+                    base_sheet.clone(),
+                    TextureAtlas {
+                        layout: atlas_layout.clone(),
+                        index: 0,
+                    },
+                )
+            },
             Transform::from_xyz(0.0, 0.0, 2.0),
             player,
             inventory.clone(),
@@ -362,13 +365,16 @@ fn setup(
         commands.spawn((
             ChildOf(player_entity),
             ClothingLayerSprite(slot),
-            Sprite::from_atlas_image(
-                initial_image,
-                TextureAtlas {
-                    layout: atlas_layout.clone(),
-                    index: 0,
-                },
-            ),
+            Sprite {
+                custom_size: Some(Vec2::splat(72.0)),
+                ..Sprite::from_atlas_image(
+                    initial_image,
+                    TextureAtlas {
+                        layout: atlas_layout.clone(),
+                        index: 0,
+                    },
+                )
+            },
             Transform::from_xyz(0.0, 0.0, slot.z_offset()),
             visibility,
         ));

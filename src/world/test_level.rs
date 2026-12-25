@@ -47,13 +47,16 @@ pub(super) fn prepare_level(
 
     // Weapons & Shields chest (all 6 hand items: 1H, 2H, shields, lantern)
     commands.spawn((
-        Sprite::from_atlas_image(
-            props.weapons_chest_image.clone(),
-            TextureAtlas {
-                layout: props.chest_layout.clone(),
-                index: 0,
-            },
-        ),
+        Sprite {
+            custom_size: Some(Vec2::splat(64.0)),
+            ..Sprite::from_atlas_image(
+                props.weapons_chest_image.clone(),
+                TextureAtlas {
+                    layout: props.chest_layout.clone(),
+                    index: 0,
+                },
+            )
+        },
         Transform::from_xyz(-110.0, 64.0, 1.5),
         Chest {
             kind: ChestKind::Weapons,
@@ -66,13 +69,16 @@ pub(super) fn prepare_level(
 
     // Clothing chest covering every wearable slot (Helmet, 3 Layers, Trousers, Gloves, Shoes)
     commands.spawn((
-        Sprite::from_atlas_image(
-            props.clothing_chest_image.clone(),
-            TextureAtlas {
-                layout: props.chest_layout.clone(),
-                index: 0,
-            },
-        ),
+        Sprite {
+            custom_size: Some(Vec2::splat(64.0)),
+            ..Sprite::from_atlas_image(
+                props.clothing_chest_image.clone(),
+                TextureAtlas {
+                    layout: props.chest_layout.clone(),
+                    index: 0,
+                },
+            )
+        },
         Transform::from_xyz(110.0, 64.0, 1.5),
         Chest {
             kind: ChestKind::Clothing,
@@ -97,30 +103,42 @@ pub(super) fn prepare_level(
     ));
 
     commands.spawn((
-        Sprite::from_image(props.weapon_rack.clone()),
+        Sprite {
+            custom_size: Some(Vec2::splat(64.0)),
+            ..Sprite::from_image(props.weapon_rack.clone())
+        },
         Transform::from_xyz(-172.0, 74.0, 1.4),
         LevelScoped,
     ));
     commands.spawn((
-        Sprite::from_image(props.training_dummy.clone()),
+        Sprite {
+            custom_size: Some(Vec2::splat(64.0)),
+            ..Sprite::from_image(props.training_dummy.clone())
+        },
         Transform::from_xyz(-172.0, 4.0, 1.45),
         Attackable,
         TrainingDummy::default(),
         LevelScoped,
     ));
     commands.spawn((
-        Sprite::from_image(props.outfit_stand.clone()),
+        Sprite {
+            custom_size: Some(Vec2::splat(64.0)),
+            ..Sprite::from_image(props.outfit_stand.clone())
+        },
         Transform::from_xyz(172.0, 74.0, 1.4),
         LevelScoped,
     ));
     commands.spawn((
-        Sprite::from_atlas_image(
-            props.crates_barrels.clone(),
-            TextureAtlas {
-                layout: props.two_col_layout.clone(),
-                index: 0,
-            },
-        ),
+        Sprite {
+            custom_size: Some(Vec2::splat(64.0)),
+            ..Sprite::from_atlas_image(
+                props.crates_barrels.clone(),
+                TextureAtlas {
+                    layout: props.two_col_layout.clone(),
+                    index: 0,
+                },
+            )
+        },
         Transform::from_xyz(172.0, 12.0, 1.4),
         LevelScoped,
     ));
@@ -132,13 +150,16 @@ pub(super) fn prepare_level(
         (190.0, -125.0),
     ] {
         commands.spawn((
-            Sprite::from_atlas_image(
-                props.brazier_image.clone(),
-                TextureAtlas {
-                    layout: props.brazier_layout.clone(),
-                    index: 0,
-                },
-            ),
+            Sprite {
+                custom_size: Some(Vec2::splat(64.0)),
+                ..Sprite::from_atlas_image(
+                    props.brazier_image.clone(),
+                    TextureAtlas {
+                        layout: props.brazier_layout.clone(),
+                        index: 0,
+                    },
+                )
+            },
             Transform::from_xyz(x, y, 1.45),
             AnimatedProp {
                 timer: Timer::from_seconds(0.14, TimerMode::Repeating),
@@ -163,13 +184,16 @@ pub(super) fn prepare_level(
             (props.crates_barrels.clone(), 1)
         };
         commands.spawn((
-            Sprite::from_atlas_image(
-                image,
-                TextureAtlas {
-                    layout: props.two_col_layout.clone(),
-                    index: frame,
-                },
-            ),
+            Sprite {
+                custom_size: Some(Vec2::splat(64.0)),
+                ..Sprite::from_atlas_image(
+                    image,
+                    TextureAtlas {
+                        layout: props.two_col_layout.clone(),
+                        index: frame,
+                    },
+                )
+            },
             Transform::from_xyz(x, y, 1.35),
             LevelScoped,
         ));
@@ -239,7 +263,7 @@ mod tests {
                 .resource::<Assets<TextureAtlasLayout>>()
                 .get(&atlas.layout)
                 .unwrap();
-            assert_eq!(layout.textures[1].min, UVec2::new(64, 0));
+            assert_eq!(layout.textures[1].min, UVec2::new(128, 0));
             assert!(transform.translation.truncate().length() > ATTACK_RANGE);
         }
 

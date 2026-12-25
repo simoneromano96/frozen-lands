@@ -30,7 +30,7 @@ impl Default for Enemy {
 
 pub(super) fn wolf_layout(layouts: &mut Assets<TextureAtlasLayout>) -> Handle<TextureAtlasLayout> {
     layouts.add(TextureAtlasLayout::from_grid(
-        UVec2::splat(64),
+        UVec2::splat(128),
         3,
         4,
         None,
@@ -46,7 +46,10 @@ pub(super) fn spawn_wolf(
     y: f32,
 ) {
     commands.spawn((
-        Sprite::from_atlas_image(texture, TextureAtlas { layout, index: 1 }),
+        Sprite {
+            custom_size: Some(Vec2::splat(68.0)),
+            ..Sprite::from_atlas_image(texture, TextureAtlas { layout, index: 1 })
+        },
         Transform::from_xyz(x, y, 1.9),
         Enemy::default(),
         Attackable,

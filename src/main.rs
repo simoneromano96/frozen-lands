@@ -65,7 +65,7 @@ fn main() {
 
     App::new()
         .insert_resource(level)
-        .add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()))
+        .add_plugins(DefaultPlugins.set(ImagePlugin::default_linear()))
         .add_plugins((PlayerPlugin, InventoryPlugin, QuestPlugin, WorldPlugin))
         .add_systems(Startup, setup_camera)
         .add_systems(Update, exit_on_escape)
