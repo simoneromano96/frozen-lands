@@ -1,4 +1,9 @@
+mod catalog;
 pub(crate) mod ui;
+
+pub use catalog::{
+    ItemCatalog, ItemCatalogLoader, ItemDefinition, ItemId, ItemRegistry,
+};
 
 use std::collections::HashMap;
 
@@ -47,7 +52,7 @@ pub enum HandSlot {
     OffHand,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 pub enum Handedness {
     MainHand,
     OffHand,
@@ -64,187 +69,7 @@ impl Handedness {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
-pub enum HandItem {
-    Frostbrand,
-    VikingBeardedAxe,
-    EmberClaymore,
-    NordicHuntingBow,
-    NordicOakShield,
-    ValkyrieIronShield,
-    FrostLantern,
-}
-
-impl HandItem {
-    pub const ALL: [Self; 7] = [
-        Self::Frostbrand,
-        Self::VikingBeardedAxe,
-        Self::EmberClaymore,
-        Self::NordicHuntingBow,
-        Self::NordicOakShield,
-        Self::ValkyrieIronShield,
-        Self::FrostLantern,
-    ];
-
-    pub const fn handedness(self) -> Handedness {
-        match self {
-            Self::Frostbrand | Self::VikingBeardedAxe => Handedness::MainHand,
-            Self::EmberClaymore | Self::NordicHuntingBow => Handedness::TwoHanded,
-            Self::NordicOakShield | Self::ValkyrieIronShield | Self::FrostLantern => {
-                Handedness::OffHand
-            }
-        }
-    }
-
-    pub const fn is_bow(self) -> bool {
-        matches!(self, Self::NordicHuntingBow)
-    }
-
-    pub const fn is_weapon(self) -> bool {
-        matches!(
-            self.handedness(),
-            Handedness::MainHand | Handedness::TwoHanded
-        )
-    }
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Frostbrand => "Frostbrand Longsword",
-            Self::VikingBeardedAxe => "Viking Bearded Axe",
-            Self::EmberClaymore => "Hearthfire Claymore",
-            Self::NordicHuntingBow => "Nordic Hunting Bow",
-            Self::NordicOakShield => "Nordic Oak Shield",
-            Self::ValkyrieIronShield => "Valkyrie Iron Shield",
-            Self::FrostLantern => "Azurine Hearth Lantern",
-        }
-    }
-
-    pub const fn short_name(self) -> &'static str {
-        match self {
-            Self::Frostbrand => "Frostbrand",
-            Self::VikingBeardedAxe => "Bearded Axe",
-            Self::EmberClaymore => "Claymore (2H)",
-            Self::NordicHuntingBow => "Hunting Bow (2H)",
-            Self::NordicOakShield => "Oak Shield",
-            Self::ValkyrieIronShield => "Valkyrie Shield",
-            Self::FrostLantern => "Frost Lantern",
-        }
-    }
-
-    pub const fn description(self) -> &'static str {
-        match self {
-            Self::Frostbrand => {
-                "Swift crystalline blade tuned for nimble slashes and crisp reach."
-            }
-            Self::VikingBeardedAxe => {
-                "Heavy Nordic bearded axe built for biting close-quarters cleaves."
-            }
-            Self::EmberClaymore => {
-                "Massive two-handed rune claymore with a broad ember cleave and warm core."
-            }
-            Self::NordicHuntingBow => {
-                "Recurve yew bow built for frostland hunts. Hold [Right Click] to draw, release or [Left Click] to loose an arrow."
-            }
-            Self::NordicOakShield => {
-                "Painted pine-plank round shield bound in iron for sturdy defense."
-            }
-            Self::ValkyrieIronShield => {
-                "Reinforced steel Viking shield inset with a protective Azurine core."
-            }
-            Self::FrostLantern => {
-                "Warm storm lantern fueled by glowing Azurine — wards off chill and extends sight."
-            }
-        }
-    }
-
-    pub const fn icon_path(self) -> &'static str {
-        match self {
-            Self::Frostbrand => "items/sword_frostbrand.png",
-            Self::VikingBeardedAxe => "items/axe_bearded.png",
-            Self::EmberClaymore => "items/sword_ember_claymore.png",
-            Self::NordicHuntingBow => "items/bow_nordic.png",
-            Self::NordicOakShield => "items/shield_nordic_oak.png",
-            Self::ValkyrieIronShield => "items/shield_valkyrie_iron.png",
-            Self::FrostLantern => "items/offhand_frost_lantern.png",
-        }
-    }
-
-    pub const fn weapon_stats(self) -> Option<WeaponStats> {
-        match self {
-            Self::Frostbrand => Some(WeaponStats {
-                range: 96.0,
-                close_range: 64.0,
-                cone_dot: 0.5,
-                swing_duration: 0.15,
-                swing_arc: 0.9,
-                sprite_size: 52.0,
-                damage: 25.0,
-                spark_color: Color::srgba(0.58, 0.86, 1.0, 1.0),
-            }),
-            Self::VikingBeardedAxe => Some(WeaponStats {
-                range: 86.0,
-                close_range: 62.0,
-                cone_dot: 0.4,
-                swing_duration: 0.18,
-                swing_arc: 1.05,
-                sprite_size: 54.0,
-                damage: 32.0,
-                spark_color: Color::srgba(0.76, 0.9, 1.0, 1.0),
-            }),
-            Self::EmberClaymore => Some(WeaponStats {
-                range: 128.0,
-                close_range: 80.0,
-                cone_dot: 0.25,
-                swing_duration: 0.24,
-                swing_arc: 1.45,
-                sprite_size: 66.0,
-                damage: 52.0,
-                spark_color: Color::srgba(1.0, 0.62, 0.22, 1.0),
-            }),
-            Self::NordicHuntingBow => Some(WeaponStats {
-                range: 360.0,
-                close_range: 64.0,
-                cone_dot: 0.75,
-                swing_duration: 0.20,
-                swing_arc: 0.4,
-                sprite_size: 48.0,
-                damage: 42.0,
-                spark_color: Color::srgba(0.76, 0.92, 1.0, 1.0),
-            }),
-            Self::NordicOakShield | Self::ValkyrieIronShield | Self::FrostLantern => None,
-        }
-    }
-
-    pub const fn armor(self) -> f64 {
-        match self {
-            Self::Frostbrand
-            | Self::VikingBeardedAxe
-            | Self::EmberClaymore
-            | Self::NordicHuntingBow => 0.0,
-            Self::NordicOakShield => 3.5,
-            Self::ValkyrieIronShield => 5.0,
-            Self::FrostLantern => 0.5,
-        }
-    }
-
-    pub const fn warmth(self) -> u32 {
-        match self {
-            Self::EmberClaymore => 6,
-            Self::NordicOakShield | Self::ValkyrieIronShield => 2,
-            Self::FrostLantern => 18,
-            Self::Frostbrand | Self::VikingBeardedAxe | Self::NordicHuntingBow => 0,
-        }
-    }
-
-    pub const fn reach_bonus(self) -> f32 {
-        match self {
-            Self::FrostLantern => 8.0,
-            _ => 0.0,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 pub enum ClothingSlot {
     Trousers,
     Shoes,
@@ -292,233 +117,6 @@ impl ClothingSlot {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
-pub enum ClothingItem {
-    WoolenTrousers,
-    RangerGreaves,
-    FurBoots,
-    IronshodBoots,
-    LinenUndershirt,
-    WoolBaseShirt,
-    QuiltedDoublet,
-    ChainmailHauberk,
-    FrostfurParka,
-    CrimsonBearcloak,
-    FurMittens,
-    IronGauntlets,
-    FrostScarf,
-    WolfpeltHood,
-    NordicSpangenhelm,
-}
-
-impl ClothingItem {
-    pub const ALL: [Self; 15] = [
-        Self::WoolenTrousers,
-        Self::RangerGreaves,
-        Self::FurBoots,
-        Self::IronshodBoots,
-        Self::LinenUndershirt,
-        Self::WoolBaseShirt,
-        Self::QuiltedDoublet,
-        Self::ChainmailHauberk,
-        Self::FrostfurParka,
-        Self::CrimsonBearcloak,
-        Self::FurMittens,
-        Self::IronGauntlets,
-        Self::FrostScarf,
-        Self::WolfpeltHood,
-        Self::NordicSpangenhelm,
-    ];
-
-    pub const fn slot(self) -> ClothingSlot {
-        match self {
-            Self::WoolenTrousers | Self::RangerGreaves => ClothingSlot::Trousers,
-            Self::FurBoots | Self::IronshodBoots => ClothingSlot::Shoes,
-            Self::LinenUndershirt | Self::WoolBaseShirt => ClothingSlot::BaseLayer,
-            Self::QuiltedDoublet | Self::ChainmailHauberk => ClothingSlot::MidLayer,
-            Self::FrostfurParka | Self::CrimsonBearcloak => ClothingSlot::OuterLayer,
-            Self::FurMittens | Self::IronGauntlets => ClothingSlot::Gloves,
-            Self::FrostScarf | Self::WolfpeltHood | Self::NordicSpangenhelm => ClothingSlot::Helmet,
-        }
-    }
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::WoolenTrousers => "Woolen Trousers",
-            Self::RangerGreaves => "Ranger Leather Trousers",
-            Self::FurBoots => "Fur-Trimmed Boots",
-            Self::IronshodBoots => "Ironshod Marchers",
-            Self::LinenUndershirt => "Soft Linen Undershirt",
-            Self::WoolBaseShirt => "Heavy Wool Base Shirt",
-            Self::QuiltedDoublet => "Quilted Leather Doublet",
-            Self::ChainmailHauberk => "Mithril Chain Hauberk",
-            Self::FrostfurParka => "Frostfur Parka",
-            Self::CrimsonBearcloak => "Crimson Bearcloak",
-            Self::FurMittens => "Fur-Trimmed Mittens",
-            Self::IronGauntlets => "Iron-Studded Gauntlets",
-            Self::FrostScarf => "Azure Frost Scarf",
-            Self::WolfpeltHood => "Snow-Wolf Hood",
-            Self::NordicSpangenhelm => "Nordic Spangenhelm",
-        }
-    }
-
-    pub const fn short_name(self) -> &'static str {
-        match self {
-            Self::WoolenTrousers => "Wool Trousers",
-            Self::RangerGreaves => "Ranger Greaves",
-            Self::FurBoots => "Fur Boots",
-            Self::IronshodBoots => "Ironshod Boots",
-            Self::LinenUndershirt => "Linen Shirt",
-            Self::WoolBaseShirt => "Wool Shirt",
-            Self::QuiltedDoublet => "Leather Doublet",
-            Self::ChainmailHauberk => "Chain Hauberk",
-            Self::FrostfurParka => "Frostfur Parka",
-            Self::CrimsonBearcloak => "Bearcloak",
-            Self::FurMittens => "Fur Mittens",
-            Self::IronGauntlets => "Iron Gauntlets",
-            Self::FrostScarf => "Frost Scarf",
-            Self::WolfpeltHood => "Wolf Hood",
-            Self::NordicSpangenhelm => "Spangenhelm",
-        }
-    }
-
-    pub const fn description(self) -> &'static str {
-        match self {
-            Self::WoolenTrousers => "Thick slate-blue stitched wool built for biting winds.",
-            Self::RangerGreaves => "Reinforced espresso leather trousers with riveted knee pads.",
-            Self::FurBoots => "Warm leather winter boots cuffed in plush white sheep fur.",
-            Self::IronshodBoots => "Heavy iron-plated marchers with steel buckles for protection.",
-            Self::LinenUndershirt => "Soft cream woven base layer worn next to the skin.",
-            Self::WoolBaseShirt => "Ribbed Nordic wool sweater offering cozy extra insulation.",
-            Self::QuiltedDoublet => "Padded chestnut leather jerkin worn over base shirts.",
-            Self::ChainmailHauberk => "Riveted silver-blue chainmail shirt for reliable defense.",
-            Self::FrostfurParka => "Deep pine-teal greatcoat with parted lapels showing inner layers.",
-            Self::CrimsonBearcloak => "Royal crimson Viking coat draped in a lush bear-fur mantle.",
-            Self::FurMittens => "Cozy leather winter gloves cuffed in thick cream shearling.",
-            Self::IronGauntlets => "Sturdy steel-plated gauntlets forged by Blacksmith Torvald.",
-            Self::FrostScarf => "Woven cobalt scarf with pale Azurine weave against drifting snow.",
-            Self::WolfpeltHood => "Arctic fur-lined hood that frames the face in harsh blizzards.",
-            Self::NordicSpangenhelm => "Rounded Viking iron helmet with brass nasal guard and fur trim.",
-        }
-    }
-
-    pub const fn armor(self) -> f64 {
-        match self {
-            Self::WoolenTrousers => 1.0,
-            Self::RangerGreaves => 2.0,
-            Self::FurBoots => 1.0,
-            Self::IronshodBoots => 2.0,
-            Self::LinenUndershirt => 0.5,
-            Self::WoolBaseShirt => 1.0,
-            Self::QuiltedDoublet => 2.0,
-            Self::ChainmailHauberk => 3.5,
-            Self::FrostfurParka => 1.5,
-            Self::CrimsonBearcloak => 2.5,
-            Self::FurMittens => 0.5,
-            Self::IronGauntlets => 2.0,
-            Self::FrostScarf => 0.5,
-            Self::WolfpeltHood => 1.5,
-            Self::NordicSpangenhelm => 3.0,
-        }
-    }
-
-    pub const fn warmth(self) -> u32 {
-        match self {
-            Self::WoolenTrousers => 12,
-            Self::RangerGreaves => 10,
-            Self::FurBoots => 15,
-            Self::IronshodBoots => 8,
-            Self::LinenUndershirt => 10,
-            Self::WoolBaseShirt => 18,
-            Self::QuiltedDoublet => 14,
-            Self::ChainmailHauberk => 6,
-            Self::FrostfurParka => 26,
-            Self::CrimsonBearcloak => 30,
-            Self::FurMittens => 14,
-            Self::IronGauntlets => 5,
-            Self::FrostScarf => 14,
-            Self::WolfpeltHood => 22,
-            Self::NordicSpangenhelm => 10,
-        }
-    }
-
-    pub const fn sheet_path(self) -> &'static str {
-        match self {
-            Self::WoolenTrousers => "player/clothing/trousers_wool.png",
-            Self::RangerGreaves => "player/clothing/trousers_ranger.png",
-            Self::FurBoots => "player/clothing/boots_fur.png",
-            Self::IronshodBoots => "player/clothing/boots_iron.png",
-            Self::LinenUndershirt => "player/clothing/base_linen.png",
-            Self::WoolBaseShirt => "player/clothing/base_wool.png",
-            Self::QuiltedDoublet => "player/clothing/mid_doublet.png",
-            Self::ChainmailHauberk => "player/clothing/mid_chainmail.png",
-            Self::FrostfurParka => "player/clothing/outer_frostfur.png",
-            Self::CrimsonBearcloak => "player/clothing/outer_crimson.png",
-            Self::FurMittens => "player/clothing/gloves_fur.png",
-            Self::IronGauntlets => "player/clothing/gloves_iron.png",
-            Self::FrostScarf => "player/clothing/head_scarf.png",
-            Self::WolfpeltHood => "player/clothing/head_hood.png",
-            Self::NordicSpangenhelm => "player/clothing/head_helm.png",
-        }
-    }
-
-    pub const fn icon_path(self) -> &'static str {
-        match self {
-            Self::WoolenTrousers => "items/icon_trousers_wool.png",
-            Self::RangerGreaves => "items/icon_trousers_ranger.png",
-            Self::FurBoots => "items/icon_boots_fur.png",
-            Self::IronshodBoots => "items/icon_boots_iron.png",
-            Self::LinenUndershirt => "items/icon_base_linen.png",
-            Self::WoolBaseShirt => "items/icon_base_wool.png",
-            Self::QuiltedDoublet => "items/icon_mid_doublet.png",
-            Self::ChainmailHauberk => "items/icon_mid_chainmail.png",
-            Self::FrostfurParka => "items/icon_outer_frostfur.png",
-            Self::CrimsonBearcloak => "items/icon_outer_crimson.png",
-            Self::FurMittens => "items/icon_gloves_fur.png",
-            Self::IronGauntlets => "items/icon_gloves_iron.png",
-            Self::FrostScarf => "items/icon_head_scarf.png",
-            Self::WolfpeltHood => "items/icon_head_hood.png",
-            Self::NordicSpangenhelm => "items/icon_head_helm.png",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
-pub enum ItemId {
-    Hand(HandItem),
-    Clothing(ClothingItem),
-}
-
-impl ItemId {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Hand(item) => item.name(),
-            Self::Clothing(item) => item.name(),
-        }
-    }
-
-    pub const fn description(self) -> &'static str {
-        match self {
-            Self::Hand(item) => item.description(),
-            Self::Clothing(item) => item.description(),
-        }
-    }
-
-    pub const fn icon_path(self) -> &'static str {
-        match self {
-            Self::Hand(item) => item.icon_path(),
-            Self::Clothing(item) => item.icon_path(),
-        }
-    }
-
-    pub const fn slot_label(self) -> &'static str {
-        match self {
-            Self::Hand(item) => item.handedness().badge(),
-            Self::Clothing(item) => item.slot().label(),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ItemAttributes {
     pub damage: f64,
@@ -531,43 +129,6 @@ pub struct ItemAttributes {
 }
 
 impl ItemAttributes {
-    pub const fn from_item(item: ItemId) -> Self {
-        match item {
-            ItemId::Clothing(c) => Self {
-                damage: 0.0,
-                range: 0.0,
-                swing_arc: 0.0,
-                swing_duration: 0.0,
-                armor: c.armor(),
-                warmth: c.warmth() as i32,
-                reach_bonus: 0.0,
-            },
-            ItemId::Hand(h) => {
-                if let Some(ws) = h.weapon_stats() {
-                    Self {
-                        damage: ws.damage,
-                        range: ws.range,
-                        swing_arc: ws.swing_arc,
-                        swing_duration: ws.swing_duration,
-                        armor: h.armor(),
-                        warmth: h.warmth() as i32,
-                        reach_bonus: h.reach_bonus(),
-                    }
-                } else {
-                    Self {
-                        damage: 0.0,
-                        range: 0.0,
-                        swing_arc: 0.0,
-                        swing_duration: 0.0,
-                        armor: h.armor(),
-                        warmth: h.warmth() as i32,
-                        reach_bonus: h.reach_bonus(),
-                    }
-                }
-            }
-        }
-    }
-
     pub fn add(self, other: Self) -> Self {
         Self {
             damage: self.damage + other.damage,
@@ -595,43 +156,48 @@ pub struct ItemComparison {
     pub reach_bonus_delta: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EquippedHands {
-    pub main_hand: Option<HandItem>,
-    pub off_hand: Option<HandItem>,
+    pub main_hand: Option<ItemId>,
+    pub off_hand: Option<ItemId>,
 }
 
 impl EquippedHands {
-    pub const fn is_off_hand_occupied_by_two_handed(&self) -> Option<HandItem> {
-        match self.main_hand {
-            Some(item) if matches!(item.handedness(), Handedness::TwoHanded) => Some(item),
+    pub fn is_off_hand_occupied_by_two_handed(&self, registry: &ItemRegistry) -> Option<ItemId> {
+        match &self.main_hand {
+            Some(item) if registry.handedness(item) == Some(Handedness::TwoHanded) => {
+                Some(item.clone())
+            }
             _ => None,
         }
     }
 
-    pub fn equip(&mut self, item: HandItem) {
-        match item.handedness() {
-            Handedness::TwoHanded => {
+    pub fn equip(&mut self, item: ItemId, registry: &ItemRegistry) {
+        match registry.handedness(&item) {
+            Some(Handedness::TwoHanded) => {
                 self.main_hand = Some(item);
                 self.off_hand = None;
             }
-            Handedness::MainHand => {
+            Some(Handedness::MainHand) => {
                 self.main_hand = Some(item);
             }
-            Handedness::OffHand => {
-                if self.is_off_hand_occupied_by_two_handed().is_some() {
+            Some(Handedness::OffHand) => {
+                if self.is_off_hand_occupied_by_two_handed(registry).is_some() {
                     self.main_hand = None;
                 }
                 self.off_hand = Some(item);
             }
+            None => {
+                warn!("Cannot equip unknown hand item '{}'", item.as_str());
+            }
         }
     }
 
-    pub fn unequip_slot(&mut self, slot: HandSlot) -> Option<HandItem> {
+    pub fn unequip_slot(&mut self, slot: HandSlot, registry: &ItemRegistry) -> Option<ItemId> {
         match slot {
             HandSlot::MainHand => self.main_hand.take(),
             HandSlot::OffHand => {
-                if self.is_off_hand_occupied_by_two_handed().is_some() {
+                if self.is_off_hand_occupied_by_two_handed(registry).is_some() {
                     self.main_hand.take()
                 } else {
                     self.off_hand.take()
@@ -640,36 +206,36 @@ impl EquippedHands {
         }
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = HandItem> {
-        self.main_hand.into_iter().chain(self.off_hand)
+    pub fn iter(&self) -> impl Iterator<Item = ItemId> + '_ {
+        self.main_hand.iter().chain(self.off_hand.iter()).cloned()
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EquippedClothing {
-    pub trousers: Option<ClothingItem>,
-    pub shoes: Option<ClothingItem>,
-    pub base_layer: Option<ClothingItem>,
-    pub mid_layer: Option<ClothingItem>,
-    pub outer_layer: Option<ClothingItem>,
-    pub gloves: Option<ClothingItem>,
-    pub helmet: Option<ClothingItem>,
+    pub trousers: Option<ItemId>,
+    pub shoes: Option<ItemId>,
+    pub base_layer: Option<ItemId>,
+    pub mid_layer: Option<ItemId>,
+    pub outer_layer: Option<ItemId>,
+    pub gloves: Option<ItemId>,
+    pub helmet: Option<ItemId>,
 }
 
 impl EquippedClothing {
-    pub const fn get(self, slot: ClothingSlot) -> Option<ClothingItem> {
+    pub fn get(&self, slot: ClothingSlot) -> Option<ItemId> {
         match slot {
-            ClothingSlot::Trousers => self.trousers,
-            ClothingSlot::Shoes => self.shoes,
-            ClothingSlot::BaseLayer => self.base_layer,
-            ClothingSlot::MidLayer => self.mid_layer,
-            ClothingSlot::OuterLayer => self.outer_layer,
-            ClothingSlot::Gloves => self.gloves,
-            ClothingSlot::Helmet => self.helmet,
+            ClothingSlot::Trousers => self.trousers.clone(),
+            ClothingSlot::Shoes => self.shoes.clone(),
+            ClothingSlot::BaseLayer => self.base_layer.clone(),
+            ClothingSlot::MidLayer => self.mid_layer.clone(),
+            ClothingSlot::OuterLayer => self.outer_layer.clone(),
+            ClothingSlot::Gloves => self.gloves.clone(),
+            ClothingSlot::Helmet => self.helmet.clone(),
         }
     }
 
-    pub fn set(&mut self, slot: ClothingSlot, item: Option<ClothingItem>) {
+    pub fn set(&mut self, slot: ClothingSlot, item: Option<ItemId>) {
         match slot {
             ClothingSlot::Trousers => self.trousers = item,
             ClothingSlot::Shoes => self.shoes = item,
@@ -681,7 +247,7 @@ impl EquippedClothing {
         }
     }
 
-    pub fn iter(self) -> impl Iterator<Item = (ClothingSlot, Option<ClothingItem>)> {
+    pub fn iter(&self) -> impl Iterator<Item = (ClothingSlot, Option<ItemId>)> + '_ {
         ClothingSlot::ALL
             .into_iter()
             .map(move |slot| (slot, self.get(slot)))
@@ -697,44 +263,43 @@ pub struct Inventory {
 
 impl Default for Inventory {
     fn default() -> Self {
-        Self::starter(&GameLevel::Ron("levels/intro.ron".into()))
+        Self::starter(
+            &GameLevel::Ron("levels/intro.ron".into()),
+            &ItemRegistry::load_default(),
+        )
     }
 }
 
 impl Inventory {
-    pub fn starter(level: &GameLevel) -> Self {
-        match level {
-            GameLevel::Ron(_) => {
-                let mut inv = Self {
-                    items: Vec::new(),
-                    equipped_hands: EquippedHands::default(),
-                    equipped_clothing: EquippedClothing::default(),
-                };
-                // Leaves MidLayer, Gloves, and OffHand open to upgrade via NPCs/quests/chests!
-                inv.loot_items(&[
-                    ItemId::Hand(HandItem::Frostbrand),
-                    ItemId::Clothing(ClothingItem::LinenUndershirt),
-                    ItemId::Clothing(ClothingItem::WoolenTrousers),
-                    ItemId::Clothing(ClothingItem::FurBoots),
-                    ItemId::Clothing(ClothingItem::FrostfurParka),
-                    ItemId::Clothing(ClothingItem::FrostScarf),
-                ]);
-                inv
-            }
-            GameLevel::Test => {
-                let mut inv = Self {
-                    items: Vec::new(),
-                    equipped_hands: EquippedHands::default(),
-                    equipped_clothing: EquippedClothing::default(),
-                };
-                inv.loot_items(&[
-                    ItemId::Clothing(ClothingItem::LinenUndershirt),
-                    ItemId::Clothing(ClothingItem::WoolenTrousers),
-                    ItemId::Clothing(ClothingItem::FurBoots),
-                ]);
-                inv
-            }
+    pub fn empty() -> Self {
+        Self {
+            items: Vec::new(),
+            equipped_hands: EquippedHands::default(),
+            equipped_clothing: EquippedClothing::default(),
         }
+    }
+
+    pub fn starter(level: &GameLevel, registry: &ItemRegistry) -> Self {
+        let ids: &[&str] = match level {
+            // Leaves MidLayer, Gloves, and OffHand open to upgrade via NPCs/quests/chests!
+            GameLevel::Ron(_) => &[
+                "frostbrand",
+                "linen_undershirt",
+                "woolen_trousers",
+                "fur_boots",
+                "frostfur_parka",
+                "frost_scarf",
+            ],
+            GameLevel::Test => &["linen_undershirt", "woolen_trousers", "fur_boots"],
+        };
+        let items: Vec<ItemId> = ids.iter().map(|id| ItemId::new(*id)).collect();
+        Self::from_starter_items(&items, registry)
+    }
+
+    pub fn from_starter_items(items: &[ItemId], registry: &ItemRegistry) -> Self {
+        let mut inv = Self::empty();
+        inv.loot_items(items, registry);
+        inv
     }
 
     pub fn add_item(&mut self, item: ItemId) -> bool {
@@ -745,126 +310,122 @@ impl Inventory {
         true
     }
 
-    pub fn loot_items(&mut self, loot: &[ItemId]) -> Vec<ItemId> {
+    pub fn loot_items(&mut self, loot: &[ItemId], registry: &ItemRegistry) -> Vec<ItemId> {
         let mut added = Vec::new();
-        for &item in loot {
-            if self.add_item(item) {
-                added.push(item);
-                match item {
-                    ItemId::Hand(hand) => match hand.handedness() {
-                        Handedness::TwoHanded => {
-                            if self.equipped_hands.main_hand.is_none()
-                                && self.equipped_hands.off_hand.is_none()
-                            {
-                                self.equipped_hands.equip(hand);
-                            }
+        for item in loot {
+            if self.add_item(item.clone()) {
+                added.push(item.clone());
+                match registry.handedness(item) {
+                    Some(Handedness::TwoHanded) => {
+                        if self.equipped_hands.main_hand.is_none()
+                            && self.equipped_hands.off_hand.is_none()
+                        {
+                            self.equipped_hands.equip(item.clone(), registry);
                         }
-                        Handedness::MainHand => {
-                            if self.equipped_hands.main_hand.is_none() {
-                                self.equipped_hands.equip(hand);
-                            }
-                        }
-                        Handedness::OffHand => {
-                            if self.equipped_hands.off_hand.is_none()
-                                && self
-                                    .equipped_hands
-                                    .is_off_hand_occupied_by_two_handed()
-                                    .is_none()
-                            {
-                                self.equipped_hands.equip(hand);
-                            }
-                        }
-                    },
-                    ItemId::Clothing(clothing)
-                        if self.equipped_clothing.get(clothing.slot()).is_none() =>
-                    {
-                        self.equipped_clothing.set(clothing.slot(), Some(clothing));
                     }
-                    _ => {}
+                    Some(Handedness::MainHand) => {
+                        if self.equipped_hands.main_hand.is_none() {
+                            self.equipped_hands.equip(item.clone(), registry);
+                        }
+                    }
+                    Some(Handedness::OffHand) => {
+                        if self.equipped_hands.off_hand.is_none()
+                            && self
+                                .equipped_hands
+                                .is_off_hand_occupied_by_two_handed(registry)
+                                .is_none()
+                        {
+                            self.equipped_hands.equip(item.clone(), registry);
+                        }
+                    }
+                    None => {
+                        if let Some(slot) = registry.clothing_slot(item) {
+                            if self.equipped_clothing.get(slot).is_none() {
+                                self.equipped_clothing.set(slot, Some(item.clone()));
+                            }
+                        }
+                    }
                 }
             }
         }
         added
     }
 
-    pub fn is_equipped(&self, item: ItemId) -> bool {
-        match item {
-            ItemId::Hand(hand) => {
-                self.equipped_hands.main_hand == Some(hand)
-                    || self.equipped_hands.off_hand == Some(hand)
-            }
-            ItemId::Clothing(clothing) => {
-                self.equipped_clothing.get(clothing.slot()) == Some(clothing)
-            }
+    pub fn is_equipped(&self, item: &ItemId, registry: &ItemRegistry) -> bool {
+        if self.equipped_hands.main_hand.as_ref() == Some(item)
+            || self.equipped_hands.off_hand.as_ref() == Some(item)
+        {
+            return true;
         }
+        if let Some(slot) = registry.clothing_slot(item) {
+            return self.equipped_clothing.get(slot).as_ref() == Some(item);
+        }
+        false
     }
 
-    pub fn toggle_equip(&mut self, item: ItemId) -> bool {
-        if !self.items.contains(&item) {
+    pub fn toggle_equip(&mut self, item: &ItemId, registry: &ItemRegistry) -> bool {
+        if !self.items.iter().any(|owned| owned == item) {
             return false;
         }
-        match item {
-            ItemId::Hand(hand) => {
-                if self.equipped_hands.main_hand == Some(hand) {
-                    self.equipped_hands.main_hand = None;
-                } else if self.equipped_hands.off_hand == Some(hand) {
-                    self.equipped_hands.off_hand = None;
-                } else {
-                    self.equipped_hands.equip(hand);
-                }
-            }
-            ItemId::Clothing(clothing) => {
-                let slot = clothing.slot();
-                if self.equipped_clothing.get(slot) == Some(clothing) {
-                    self.equipped_clothing.set(slot, None);
-                } else {
-                    self.equipped_clothing.set(slot, Some(clothing));
-                }
+        if self.equipped_hands.main_hand.as_ref() == Some(item) {
+            self.equipped_hands.main_hand = None;
+        } else if self.equipped_hands.off_hand.as_ref() == Some(item) {
+            self.equipped_hands.off_hand = None;
+        } else if registry.handedness(item).is_some() {
+            self.equipped_hands.equip(item.clone(), registry);
+        } else if let Some(slot) = registry.clothing_slot(item) {
+            if self.equipped_clothing.get(slot).as_ref() == Some(item) {
+                self.equipped_clothing.set(slot, None);
+            } else {
+                self.equipped_clothing.set(slot, Some(item.clone()));
             }
         }
         true
     }
 
-    pub fn unequip_clothing_slot(&mut self, slot: ClothingSlot) -> Option<ClothingItem> {
+    pub fn unequip_clothing_slot(&mut self, slot: ClothingSlot) -> Option<ItemId> {
         let prev = self.equipped_clothing.get(slot);
         self.equipped_clothing.set(slot, None);
         prev
     }
 
-    pub fn unequip_hand_slot(&mut self, slot: HandSlot) -> Option<HandItem> {
-        self.equipped_hands.unequip_slot(slot)
+    pub fn unequip_hand_slot(&mut self, slot: HandSlot, registry: &ItemRegistry) -> Option<ItemId> {
+        self.equipped_hands.unequip_slot(slot, registry)
     }
 
-    pub fn cycle_weapon(&mut self) -> Option<HandItem> {
-        let weapons: Vec<HandItem> = self
+    pub fn cycle_weapon(&mut self, registry: &ItemRegistry) -> Option<ItemId> {
+        let weapons: Vec<ItemId> = self
             .items
             .iter()
-            .filter_map(|item| match *item {
-                ItemId::Hand(h) if h.is_weapon() => Some(h),
-                _ => None,
-            })
+            .filter(|item| registry.is_weapon(item))
+            .cloned()
             .collect();
         if weapons.is_empty() {
             return None;
         }
-        let next = match self.equipped_hands.main_hand {
+        let next = match &self.equipped_hands.main_hand {
             Some(current) => {
-                let idx = weapons.iter().position(|&w| w == current).unwrap_or(0);
-                weapons[(idx + 1) % weapons.len()]
+                let idx = weapons.iter().position(|w| w == current).unwrap_or(0);
+                weapons[(idx + 1) % weapons.len()].clone()
             }
-            None => weapons[0],
+            None => weapons[0].clone(),
         };
-        self.equipped_hands.equip(next);
+        self.equipped_hands.equip(next.clone(), registry);
         Some(next)
     }
 
-    pub fn effective_weapon_stats(&self) -> (Option<HandItem>, WeaponStats) {
-        let reach_bonus = self.equipped_hands.off_hand.map_or(0.0, HandItem::reach_bonus);
-        match self.equipped_hands.main_hand {
+    pub fn effective_weapon_stats(&self, registry: &ItemRegistry) -> (Option<ItemId>, WeaponStats) {
+        let reach_bonus = self.equipped_hands.off_hand.as_ref().map_or(0.0, |id| {
+            registry
+                .get(id)
+                .map(ItemDefinition::reach_bonus)
+                .unwrap_or(0.0)
+        });
+        match &self.equipped_hands.main_hand {
             Some(item) => {
-                let mut stats = item.weapon_stats().unwrap_or_else(WeaponStats::unarmed);
+                let mut stats = registry.weapon_stats(item);
                 stats.range += reach_bonus;
-                (Some(item), stats)
+                (Some(item.clone()), stats)
             }
             None => {
                 let mut stats = WeaponStats::unarmed();
@@ -874,82 +435,81 @@ impl Inventory {
         }
     }
 
-    pub fn total_armor(&self) -> f64 {
+    pub fn total_armor(&self, registry: &ItemRegistry) -> f64 {
         let clothing_armor: f64 = self
             .equipped_clothing
             .iter()
-            .filter_map(|(_, item)| item.map(ClothingItem::armor))
+            .filter_map(|(_, item)| item)
+            .map(|id| registry.get(&id).map(ItemDefinition::armor).unwrap_or(0.0))
             .sum();
-        let hand_armor: f64 = self.equipped_hands.iter().map(HandItem::armor).sum();
+        let hand_armor: f64 = self
+            .equipped_hands
+            .iter()
+            .map(|id| registry.get(&id).map(ItemDefinition::armor).unwrap_or(0.0))
+            .sum();
         clothing_armor + hand_armor
     }
 
-    pub fn total_warmth(&self) -> u32 {
-        let clothing_warmth: u32 = self
+    pub fn total_warmth(&self, registry: &ItemRegistry) -> u32 {
+        let clothing_warmth: i32 = self
             .equipped_clothing
             .iter()
-            .filter_map(|(_, item)| item.map(ClothingItem::warmth))
+            .filter_map(|(_, item)| item)
+            .map(|id| registry.get(&id).map(ItemDefinition::warmth).unwrap_or(0))
             .sum();
-        let hand_warmth: u32 = self.equipped_hands.iter().map(HandItem::warmth).sum();
-        clothing_warmth + hand_warmth
+        let hand_warmth: i32 = self
+            .equipped_hands
+            .iter()
+            .map(|id| registry.get(&id).map(ItemDefinition::warmth).unwrap_or(0))
+            .sum();
+        (clothing_warmth + hand_warmth).max(0) as u32
     }
 
-    pub fn compare_item(&self, item: ItemId) -> ItemComparison {
-        let item_attrs = ItemAttributes::from_item(item);
-        let is_equipped = self.is_equipped(item);
+    pub fn compare_item(&self, item: &ItemId, registry: &ItemRegistry) -> ItemComparison {
+        let item_attrs = registry.attributes(item);
+        let is_equipped = self.is_equipped(item, registry);
+        let label_for = |id: &ItemId| registry.name(id).to_string();
+        let attrs_for = |id: &ItemId| registry.attributes(id);
 
-        let (equipped_label, baseline) = match item {
-            ItemId::Clothing(clothing) => match self.equipped_clothing.get(clothing.slot()) {
-                Some(current) => (
-                    current.name().to_string(),
-                    ItemAttributes::from_item(ItemId::Clothing(current)),
-                ),
+        let (equipped_label, baseline) = if let Some(slot) = registry.clothing_slot(item) {
+            match self.equipped_clothing.get(slot) {
+                Some(current) => (label_for(&current), attrs_for(&current)),
                 None => ("Empty slot".to_string(), ItemAttributes::default()),
-            },
-            ItemId::Hand(hand) => match hand.handedness() {
-                Handedness::MainHand => match self.equipped_hands.main_hand {
-                    Some(current) => (
-                        current.name().to_string(),
-                        ItemAttributes::from_item(ItemId::Hand(current)),
-                    ),
+            }
+        } else {
+            match registry.handedness(item) {
+                Some(Handedness::MainHand) => match &self.equipped_hands.main_hand {
+                    Some(current) => (label_for(current), attrs_for(current)),
                     None => ("Empty (Main Hand)".to_string(), ItemAttributes::default()),
                 },
-                Handedness::OffHand => {
-                    if let Some(two_hand) = self.equipped_hands.is_off_hand_occupied_by_two_handed()
+                Some(Handedness::OffHand) => {
+                    if let Some(two_hand) =
+                        self.equipped_hands.is_off_hand_occupied_by_two_handed(registry)
                     {
                         (
-                            format!("{} (replaces 2H)", two_hand.name()),
-                            ItemAttributes::from_item(ItemId::Hand(two_hand)),
+                            format!("{} (replaces 2H)", registry.name(&two_hand)),
+                            attrs_for(&two_hand),
                         )
-                    } else if let Some(current) = self.equipped_hands.off_hand {
-                        (
-                            current.name().to_string(),
-                            ItemAttributes::from_item(ItemId::Hand(current)),
-                        )
+                    } else if let Some(current) = &self.equipped_hands.off_hand {
+                        (label_for(current), attrs_for(current))
                     } else {
                         ("Empty (Off Hand)".to_string(), ItemAttributes::default())
                     }
                 }
-                Handedness::TwoHanded => match (
-                    self.equipped_hands.main_hand,
-                    self.equipped_hands.off_hand,
+                Some(Handedness::TwoHanded) => match (
+                    self.equipped_hands.main_hand.as_ref(),
+                    self.equipped_hands.off_hand.as_ref(),
                 ) {
                     (Some(m), Some(o)) => (
-                        format!("{} + {}", m.short_name(), o.short_name()),
-                        ItemAttributes::from_item(ItemId::Hand(m))
-                            .add(ItemAttributes::from_item(ItemId::Hand(o))),
+                        format!("{} + {}", registry.short_name(m), registry.short_name(o)),
+                        attrs_for(m).add(attrs_for(o)),
                     ),
-                    (Some(m), None) => (
-                        m.name().to_string(),
-                        ItemAttributes::from_item(ItemId::Hand(m)),
-                    ),
-                    (None, Some(o)) => (
-                        o.name().to_string(),
-                        ItemAttributes::from_item(ItemId::Hand(o)),
-                    ),
+                    (Some(m), None) => (label_for(m), attrs_for(m)),
+                    (None, Some(o)) => (label_for(o), attrs_for(o)),
                     (None, None) => ("Empty (Both Hands)".to_string(), ItemAttributes::default()),
                 },
-            },
+                None => ("Unknown item".to_string(), ItemAttributes::default()),
+            }
         };
 
         let (damage_delta, range_delta, arc_delta, swing_delta, armor_delta, warmth_delta, reach_bonus_delta) =
@@ -1027,23 +587,29 @@ impl InventoryUiState {
 #[derive(Resource, Default)]
 pub struct ItemIcons(pub HashMap<ItemId, Handle<Image>>);
 
-fn load_item_icons(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let mut icons = HashMap::new();
-    for hand in HandItem::ALL {
-        let id = ItemId::Hand(hand);
-        icons.insert(id, asset_server.load(id.icon_path()));
+pub(crate) fn sync_item_icons(
+    asset_server: Res<AssetServer>,
+    registry: Res<ItemRegistry>,
+    mut icons: ResMut<ItemIcons>,
+    mut last_generation: Local<Option<u64>>,
+) {
+    if *last_generation == Some(registry.generation()) {
+        return;
     }
-    for clothing in ClothingItem::ALL {
-        let id = ItemId::Clothing(clothing);
-        icons.insert(id, asset_server.load(id.icon_path()));
+    *last_generation = Some(registry.generation());
+    for id in registry.all_ids() {
+        let path = registry.icon_path(id);
+        if !path.is_empty() {
+            icons.0.insert(id.clone(), asset_server.load(path.to_string()));
+        }
     }
-    commands.insert_resource(ItemIcons(icons));
 }
 
 pub(crate) fn interact_with_chests(
     mut commands: Commands,
     keyboard: Res<ButtonInput<KeyCode>>,
     dialog: Option<Res<ActiveDialog>>,
+    registry: Res<ItemRegistry>,
     mut quest_journal: Option<ResMut<QuestJournal>>,
     mut players: Query<(&mut Player, &Transform, &mut Inventory), Without<Chest>>,
     mut chests: Query<(&mut Chest, &Transform, &mut Sprite), Without<Player>>,
@@ -1079,7 +645,7 @@ pub(crate) fn interact_with_chests(
     if let Some(atlas) = &mut sprite.texture_atlas {
         atlas.index = 1;
     }
-    let added = inventory.loot_items(&chest.contents);
+    let added = inventory.loot_items(&chest.contents, &registry);
     player.trigger_interact();
 
     if let Some(journal) = &mut quest_journal {
@@ -1098,7 +664,7 @@ pub(crate) fn interact_with_chests(
         } else {
             let summary = added
                 .iter()
-                .map(|item| item.name())
+                .map(|item| registry.name(item))
                 .collect::<Vec<_>>()
                 .join(", ");
             ui_state.show_notification(format!("Looted {}: {summary}", chest.label));
@@ -1109,6 +675,7 @@ pub(crate) fn interact_with_chests(
 pub(crate) fn inventory_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     dialog: Option<Res<ActiveDialog>>,
+    registry: Res<ItemRegistry>,
     mut ui_state: ResMut<InventoryUiState>,
     mut players: Query<&mut Inventory, With<Player>>,
 ) {
@@ -1127,8 +694,8 @@ pub(crate) fn inventory_input(
     };
 
     if keyboard.just_pressed(KeyCode::KeyQ) {
-        if let Some(weapon) = inventory.cycle_weapon() {
-            ui_state.show_notification(format!("Equipped {}", weapon.name()));
+        if let Some(weapon) = inventory.cycle_weapon(&registry) {
+            ui_state.show_notification(format!("Equipped {}", registry.name(&weapon)));
         }
     }
 
@@ -1154,16 +721,16 @@ pub(crate) fn inventory_input(
     ];
     for (idx, key) in digit_keys.into_iter().enumerate() {
         if keyboard.just_pressed(key) {
-            if let Some(&item) = inventory.items.get(idx) {
-                let was_equipped = inventory.is_equipped(item);
-                inventory.toggle_equip(item);
+            if let Some(item) = inventory.items.get(idx).cloned() {
+                let was_equipped = inventory.is_equipped(&item, &registry);
+                inventory.toggle_equip(&item, &registry);
                 ui_state.selected_index = idx;
                 let verb = if was_equipped {
                     "Unequipped"
                 } else {
                     "Equipped"
                 };
-                ui_state.show_notification(format!("{verb} {}", item.name()));
+                ui_state.show_notification(format!("{verb} {}", registry.name(&item)));
             }
         }
     }
@@ -1176,15 +743,15 @@ pub(crate) fn inventory_input(
         ui_state.selected_index = (ui_state.selected_index + len - 1) % len;
     }
     if keyboard.just_pressed(KeyCode::Enter) {
-        let item = inventory.items[ui_state.selected_index];
-        let was_equipped = inventory.is_equipped(item);
-        inventory.toggle_equip(item);
+        let item = inventory.items[ui_state.selected_index].clone();
+        let was_equipped = inventory.is_equipped(&item, &registry);
+        inventory.toggle_equip(&item, &registry);
         let verb = if was_equipped {
             "Unequipped"
         } else {
             "Equipped"
         };
-        ui_state.show_notification(format!("{verb} {}", item.name()));
+        ui_state.show_notification(format!("{verb} {}", registry.name(&item)));
     }
 }
 
@@ -1200,9 +767,10 @@ pub struct InventoryPlugin;
 
 impl Plugin for InventoryPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<InventoryUiState>()
+        app.init_resource::<ItemRegistry>()
+            .init_resource::<InventoryUiState>()
             .init_resource::<ItemIcons>()
-            .add_systems(Startup, (load_item_icons, ui::setup_ui).chain())
+            .add_systems(Startup, (sync_item_icons, ui::setup_ui).chain())
             .add_systems(
                 Update,
                 (interact_with_chests, inventory_input)
@@ -1213,6 +781,7 @@ impl Plugin for InventoryPlugin {
             .add_systems(
                 Update,
                 (
+                    sync_item_icons,
                     tick_notification,
                     ui::update_hud_and_prompt,
                     ui::update_paper_doll,
@@ -1228,95 +797,105 @@ impl Plugin for InventoryPlugin {
 mod tests {
     use super::*;
 
+    fn id(name: &str) -> ItemId {
+        ItemId::new(name)
+    }
+
     #[test]
     fn loot_deduplicates_and_auto_equips_only_empty_slots() {
-        let mut inv = Inventory::starter(&GameLevel::Test);
+        let reg = ItemRegistry::load_default();
+        let mut inv = Inventory::starter(&GameLevel::Test, &reg);
         assert_eq!(inv.equipped_hands.main_hand, None);
         assert_eq!(inv.equipped_hands.off_hand, None);
-        assert_eq!(
-            inv.equipped_clothing.base_layer,
-            Some(ClothingItem::LinenUndershirt)
-        );
+        assert_eq!(inv.equipped_clothing.base_layer, Some(id("linen_undershirt")));
         assert_eq!(inv.equipped_clothing.mid_layer, None);
         assert_eq!(inv.equipped_clothing.outer_layer, None);
         assert_eq!(inv.equipped_clothing.gloves, None);
         assert_eq!(inv.equipped_clothing.helmet, None);
 
-        let added = inv.loot_items(&[
-            ItemId::Hand(HandItem::Frostbrand),
-            ItemId::Hand(HandItem::NordicOakShield),
-            ItemId::Hand(HandItem::EmberClaymore),
-            ItemId::Hand(HandItem::Frostbrand),
-            ItemId::Clothing(ClothingItem::ChainmailHauberk),
-            ItemId::Clothing(ClothingItem::FrostfurParka),
-            ItemId::Clothing(ClothingItem::FurMittens),
-            ItemId::Clothing(ClothingItem::FrostScarf),
-        ]);
-        assert_eq!(added.len(), 7);
-        assert_eq!(inv.equipped_hands.main_hand, Some(HandItem::Frostbrand));
-        assert_eq!(inv.equipped_hands.off_hand, Some(HandItem::NordicOakShield));
-        assert_eq!(
-            inv.equipped_clothing.mid_layer,
-            Some(ClothingItem::ChainmailHauberk)
+        let added = inv.loot_items(
+            &[
+                id("frostbrand"),
+                id("nordic_oak_shield"),
+                id("ember_claymore"),
+                id("frostbrand"),
+                id("chainmail_hauberk"),
+                id("frostfur_parka"),
+                id("fur_mittens"),
+                id("frost_scarf"),
+            ],
+            &reg,
         );
+        assert_eq!(added.len(), 7);
+        assert_eq!(inv.equipped_hands.main_hand, Some(id("frostbrand")));
+        assert_eq!(inv.equipped_hands.off_hand, Some(id("nordic_oak_shield")));
+        assert_eq!(inv.equipped_clothing.mid_layer, Some(id("chainmail_hauberk")));
         assert_eq!(
             inv.equipped_clothing.outer_layer,
-            Some(ClothingItem::FrostfurParka)
+            Some(id("frostfur_parka"))
         );
-        assert_eq!(inv.equipped_clothing.gloves, Some(ClothingItem::FurMittens));
-        assert_eq!(inv.equipped_clothing.helmet, Some(ClothingItem::FrostScarf));
+        assert_eq!(inv.equipped_clothing.gloves, Some(id("fur_mittens")));
+        assert_eq!(inv.equipped_clothing.helmet, Some(id("frost_scarf")));
     }
 
     #[test]
     fn dual_hand_two_handed_rules_work_both_ways() {
-        let mut inv = Inventory::starter(&GameLevel::Test);
-        inv.loot_items(&[
-            ItemId::Hand(HandItem::Frostbrand),
-            ItemId::Hand(HandItem::NordicOakShield),
-            ItemId::Hand(HandItem::EmberClaymore),
-            ItemId::Hand(HandItem::FrostLantern),
-        ]);
-        assert_eq!(inv.equipped_hands.main_hand, Some(HandItem::Frostbrand));
-        assert_eq!(inv.equipped_hands.off_hand, Some(HandItem::NordicOakShield));
+        let reg = ItemRegistry::load_default();
+        let mut inv = Inventory::starter(&GameLevel::Test, &reg);
+        inv.loot_items(
+            &[
+                id("frostbrand"),
+                id("nordic_oak_shield"),
+                id("ember_claymore"),
+                id("frost_lantern"),
+            ],
+            &reg,
+        );
+        assert_eq!(inv.equipped_hands.main_hand, Some(id("frostbrand")));
+        assert_eq!(inv.equipped_hands.off_hand, Some(id("nordic_oak_shield")));
 
         // Equipping a 2H weapon clears the off-hand shield
-        inv.toggle_equip(ItemId::Hand(HandItem::EmberClaymore));
-        assert_eq!(inv.equipped_hands.main_hand, Some(HandItem::EmberClaymore));
+        inv.toggle_equip(&id("ember_claymore"), &reg);
+        assert_eq!(inv.equipped_hands.main_hand, Some(id("ember_claymore")));
         assert_eq!(inv.equipped_hands.off_hand, None);
         assert_eq!(
-            inv.equipped_hands.is_off_hand_occupied_by_two_handed(),
-            Some(HandItem::EmberClaymore)
+            inv.equipped_hands.is_off_hand_occupied_by_two_handed(&reg),
+            Some(id("ember_claymore"))
         );
 
         // Equipping an off-hand lantern clears the 2H weapon from main hand
-        inv.toggle_equip(ItemId::Hand(HandItem::FrostLantern));
+        inv.toggle_equip(&id("frost_lantern"), &reg);
         assert_eq!(inv.equipped_hands.main_hand, None);
-        assert_eq!(inv.equipped_hands.off_hand, Some(HandItem::FrostLantern));
+        assert_eq!(inv.equipped_hands.off_hand, Some(id("frost_lantern")));
 
         // Re-equipping a 1H weapon preserves the off-hand lantern and grants reach bonus
-        inv.toggle_equip(ItemId::Hand(HandItem::Frostbrand));
-        assert_eq!(inv.equipped_hands.main_hand, Some(HandItem::Frostbrand));
-        assert_eq!(inv.equipped_hands.off_hand, Some(HandItem::FrostLantern));
-        assert_eq!(inv.effective_weapon_stats().1.range, 104.0);
+        inv.toggle_equip(&id("frostbrand"), &reg);
+        assert_eq!(inv.equipped_hands.main_hand, Some(id("frostbrand")));
+        assert_eq!(inv.equipped_hands.off_hand, Some(id("frost_lantern")));
+        assert_eq!(inv.effective_weapon_stats(&reg).1.range, 104.0);
     }
 
     #[test]
     fn compare_item_computes_accurate_deltas_for_clothing_and_2h_weapons() {
-        let mut inv = Inventory::starter(&GameLevel::Ron("levels/intro.ron".into()));
-        inv.loot_items(&[
-            ItemId::Hand(HandItem::NordicOakShield),
-            ItemId::Hand(HandItem::EmberClaymore),
-            ItemId::Clothing(ClothingItem::CrimsonBearcloak),
-        ]);
+        let reg = ItemRegistry::load_default();
+        let mut inv = Inventory::starter(&GameLevel::Ron("levels/intro.ron".into()), &reg);
+        inv.loot_items(
+            &[
+                id("nordic_oak_shield"),
+                id("ember_claymore"),
+                id("crimson_bearcloak"),
+            ],
+            &reg,
+        );
 
-        let coat_cmp = inv.compare_item(ItemId::Clothing(ClothingItem::CrimsonBearcloak));
+        let coat_cmp = inv.compare_item(&id("crimson_bearcloak"), &reg);
         assert!(!coat_cmp.is_equipped);
         assert_eq!(coat_cmp.equipped_label, "Frostfur Parka");
         assert_eq!(coat_cmp.armor_delta, 1.0);
         assert_eq!(coat_cmp.warmth_delta, 4);
 
         // Claymore replaces Frostbrand + Nordic Oak Shield!
-        let two_h_cmp = inv.compare_item(ItemId::Hand(HandItem::EmberClaymore));
+        let two_h_cmp = inv.compare_item(&id("ember_claymore"), &reg);
         assert_eq!(two_h_cmp.damage_delta, 27.0);
         assert_eq!(two_h_cmp.range_delta, 32.0);
         assert_eq!(two_h_cmp.armor_delta, -3.5);
@@ -1325,42 +904,48 @@ mod tests {
         assert!(two_h_cmp.equipped_label.contains("Oak Shield"));
 
         // Already equipped item has zero deltas
-        let self_cmp = inv.compare_item(ItemId::Hand(HandItem::Frostbrand));
+        let self_cmp = inv.compare_item(&id("frostbrand"), &reg);
         assert!(self_cmp.is_equipped);
         assert_eq!(self_cmp.damage_delta, 0.0);
     }
 
     #[test]
     fn armor_and_warmth_sum_across_all_nine_slots() {
-        let mut inv = Inventory::starter(&GameLevel::Ron("levels/intro.ron".into()));
-        // Starter Ron: LinenUndershirt (0.5/10), WoolenTrousers (1.0/12), FurBoots (1.0/15),
-        // FrostfurParka (1.5/26), FrostScarf (0.5/14), Frostbrand (0/0)
-        assert_eq!(inv.total_armor(), 4.5);
-        assert_eq!(inv.total_warmth(), 77);
+        let reg = ItemRegistry::load_default();
+        let mut inv = Inventory::starter(&GameLevel::Ron("levels/intro.ron".into()), &reg);
+        // Starter Ron: linen_undershirt (0.5/10), woolen_trousers (1.0/12), fur_boots (1.0/15),
+        // frostfur_parka (1.5/26), frost_scarf (0.5/14), frostbrand (0/0)
+        assert_eq!(inv.total_armor(&reg), 4.5);
+        assert_eq!(inv.total_warmth(&reg), 77);
 
-        inv.loot_items(&[
-            ItemId::Hand(HandItem::ValkyrieIronShield),
-            ItemId::Clothing(ClothingItem::ChainmailHauberk),
-            ItemId::Clothing(ClothingItem::IronGauntlets),
-            ItemId::Clothing(ClothingItem::NordicSpangenhelm),
-        ]);
-        inv.toggle_equip(ItemId::Clothing(ClothingItem::NordicSpangenhelm));
-        assert_eq!(inv.total_armor(), 17.5);
-        assert_eq!(inv.total_warmth(), 86);
+        inv.loot_items(
+            &[
+                id("valkyrie_iron_shield"),
+                id("chainmail_hauberk"),
+                id("iron_gauntlets"),
+                id("nordic_spangenhelm"),
+            ],
+            &reg,
+        );
+        inv.toggle_equip(&id("nordic_spangenhelm"), &reg);
+        assert_eq!(inv.total_armor(&reg), 17.5);
+        assert_eq!(inv.total_warmth(&reg), 86);
     }
 
     #[test]
     fn chest_interaction_respects_range_and_does_not_duplicate() {
+        let reg = ItemRegistry::load_default();
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<InventoryUiState>()
+            .insert_resource(reg.clone())
             .add_systems(Update, interact_with_chests);
 
         let player = app
             .world_mut()
             .spawn((
                 Player::new(&GameLevel::Test),
-                Inventory::starter(&GameLevel::Test),
+                Inventory::starter(&GameLevel::Test, &reg),
                 Transform::from_xyz(0.0, 0.0, 2.0),
             ))
             .id();
@@ -1370,10 +955,7 @@ mod tests {
                 Chest {
                     kind: ChestKind::Weapons,
                     label: "Weapons Chest".into(),
-                    contents: vec![
-                        ItemId::Hand(HandItem::Frostbrand),
-                        ItemId::Hand(HandItem::EmberClaymore),
-                    ],
+                    contents: vec![id("frostbrand"), id("ember_claymore")],
                     opened: false,
                 },
                 Transform::from_xyz(200.0, 0.0, 1.5),
@@ -1401,7 +983,7 @@ mod tests {
 
         assert!(app.world().get::<Chest>(weapons_chest).unwrap().opened);
         let inv = app.world().get::<Inventory>(player).unwrap();
-        assert_eq!(inv.equipped_hands.main_hand, Some(HandItem::Frostbrand));
+        assert_eq!(inv.equipped_hands.main_hand, Some(id("frostbrand")));
         let count = inv.items.len();
 
         app.world_mut()
@@ -1418,15 +1000,17 @@ mod tests {
     fn hover_and_notification_ticks_do_not_rebuild_inventory_rows() {
         use std::time::Duration;
 
+        let reg = ItemRegistry::load_default();
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<InventoryUiState>()
+            .insert_resource(reg.clone())
             .add_systems(Startup, ui::setup_ui)
             .add_systems(Update, (tick_notification, ui::update_bag_and_preview).chain());
 
         app.world_mut().spawn((
             Player::new(&GameLevel::Test),
-            Inventory::starter(&GameLevel::Test),
+            Inventory::starter(&GameLevel::Test, &reg),
             Transform::default(),
         ));
         {
@@ -1449,7 +1033,7 @@ mod tests {
             .advance_by(Duration::from_millis(500));
         app.world_mut()
             .resource_mut::<InventoryUiState>()
-            .hovered_item = Some(ItemId::Clothing(ClothingItem::WoolenTrousers));
+            .hovered_item = Some(id("woolen_trousers"));
         app.update();
         let after_rows: Vec<Entity> = {
             let world = app.world_mut();
@@ -1470,6 +1054,49 @@ mod tests {
         };
         assert_eq!(after_select.len(), 3);
         assert_ne!(after_select, initial_rows);
+    }
+
+    #[test]
+    fn item_icons_refresh_when_registry_merges_a_pack() {
+        use bevy::asset::{AssetApp, AssetPlugin};
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_resource::<ItemRegistry>()
+            .init_resource::<ItemIcons>()
+            .add_systems(Update, sync_item_icons);
+        app.update();
+        assert_eq!(app.world().resource::<ItemIcons>().0.len(), 22);
+
+        let pack_ron = r#"(
+            id: "icon_pack",
+            name: "Icon Pack",
+            items: [
+                (
+                    id: "test_relic",
+                    name: "Test Relic",
+                    short_name: "Relic",
+                    description: "A test item.",
+                    icon: "items/offhand_frost_lantern.png",
+                    kind: Clothing((
+                        slot: Gloves,
+                        armor: 1.0,
+                        warmth: 5,
+                        sheet: "player/clothing/gloves_fur.png",
+                    )),
+                ),
+            ],
+        )"#;
+        let catalog = super::catalog::parse_item_catalog(pack_ron.as_bytes()).unwrap();
+        app.world_mut()
+            .resource_mut::<ItemRegistry>()
+            .merge_catalog(&catalog);
+        app.update();
+
+        let icons = app.world().resource::<ItemIcons>();
+        assert_eq!(icons.0.len(), 23);
+        assert!(icons.0.contains_key(&id("test_relic")));
     }
 
     #[test]
@@ -1498,12 +1125,13 @@ mod tests {
         assert_eq!(read_png_dims("player/sword.png"), (128, 128));
         assert_eq!(read_png_dims("enemies/frost_wolf.png"), (384, 512));
 
-        for clothing in ClothingItem::ALL {
-            assert_eq!(read_png_dims(clothing.sheet_path()), (2304, 512));
-            assert_eq!(read_png_dims(clothing.icon_path()), (128, 128));
-        }
-        for hand in HandItem::ALL {
-            assert_eq!(read_png_dims(hand.icon_path()), (128, 128));
+        let reg = ItemRegistry::load_default();
+        for item in reg.all_ids() {
+            let def = reg.get(item).unwrap();
+            assert_eq!(read_png_dims(&def.icon), (128, 128));
+            if let Some(sheet) = def.sheet_path() {
+                assert_eq!(read_png_dims(sheet), (2304, 512));
+            }
         }
         for npc in [
             "npcs/elder_astrid.png",

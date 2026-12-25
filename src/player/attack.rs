@@ -1,7 +1,9 @@
+use std::collections::HashMap;
+
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use crate::inventory::{HandItem, Inventory, InventoryUiState, WeaponStats};
+use crate::inventory::{ItemId, ItemRegistry, Inventory, InventoryUiState};
 use crate::quest::{ActiveDialog, QuestJournal};
 use crate::world::Enemy;
 
@@ -76,11 +78,10 @@ pub struct PlayerProjectile {
 
 #[derive(Resource)]
 pub(crate) struct AttackAssets {
-    pub frostbrand: Handle<Image>,
-    pub viking_bearded_axe: Handle<Image>,
-    pub ember_claymore: Handle<Image>,
-    pub nordic_hunting_bow: Handle<Image>,
+    pub weapon_sprites: HashMap<ItemId, Handle<Image>>,
 }
+
+const DEFAULT_WEAPON_ID: &str = "frostbrand";
 
 #[derive(Component)]
 pub(super) struct AttackEffect {
@@ -293,6 +294,7 @@ pub(crate) fn handle_parry_and_bow(
     mouse: Res<ButtonInput<MouseButton>>,
     dialog: Option<Res<ActiveDialog>>,
     ui_state: Option<Res<InventoryUiState>>,
+    registry: Res<ItemRegistry>,
     cursor_world: Res<CursorWorldPos>,
     mut players: Query<(&mut Player, &Transform, Option<&Inventory>, &mut CombatState)>,
 ) {
@@ -318,13 +320,14 @@ pub(crate) fn handle_parry_and_bow(
     let is_bow = inventory.is_some_and(|inv| {
         inv.equipped_hands
             .main_hand
-            .is_some_and(HandItem::is_bow)
+            .as_ref()
+            .is_some_and(|id| registry.is_bow(id))
     });
     let has_shield = inventory.is_some_and(|inv| {
-        matches!(
-            inv.equipped_hands.off_hand,
-            Some(HandItem::NordicOakShield | HandItem::ValkyrieIronShield)
-        )
+        inv.equipped_hands
+            .off_hand
+            .as_ref()
+            .is_some_and(|id| registry.is_shield(id))
     });
     let origin = transform.translation.truncate();
 
@@ -400,6 +403,7 @@ pub(crate) fn attack(
     mouse: Res<ButtonInput<MouseButton>>,
     dialog: Option<Res<ActiveDialog>>,
     ui_state: Option<Res<InventoryUiState>>,
+    registry: Res<ItemRegistry>,
     cursor_world: Res<CursorWorldPos>,
     hovered: Res<HoveredEnemy>,
     mut quest_journal: Option<ResMut<QuestJournal>>,
@@ -428,13 +432,12 @@ pub(crate) fn attack(
         return;
     };
 
+    let default_weapon = ItemId::new(DEFAULT_WEAPON_ID);
     let (active_weapon, stats) = match inventory {
-        Some(inv) => inv.effective_weapon_stats(),
+        Some(inv) => inv.effective_weapon_stats(&registry),
         None => (
-            Some(HandItem::Frostbrand),
-            HandItem::Frostbrand
-                .weapon_stats()
-                .unwrap_or_else(WeaponStats::unarmed),
+            Some(default_weapon.clone()),
+            registry.weapon_stats(&default_weapon),
         ),
     };
 
@@ -449,7 +452,7 @@ pub(crate) fn attack(
     player.trigger_attack_duration(stats.swing_duration.max(0.18));
 
     // Bow attack fires an arrow projectile (charged if currently drawing!)
-    if active_weapon.is_some_and(HandItem::is_bow) {
+    if active_weapon.as_ref().is_some_and(|id| registry.is_bow(id)) {
         let charge = if let Some(combat) = combat_opt.as_mut() {
             let c = if combat.bow_drawing {
                 combat.bow_charge.clamp(0.0, 1.0)
@@ -519,32 +522,20 @@ pub(crate) fn attack(
     let half_arc = stats.swing_arc * 0.5;
     let swing_start = Vec2::from_angle(facing_angle - half_arc);
     let position = origin + swing_start * 22.0;
-    let sprite = match (active_weapon, assets.as_deref()) {
-        (Some(HandItem::Frostbrand), Some(assets)) => {
-            let mut s = Sprite::from_image(assets.frostbrand.clone());
-            s.custom_size = Some(Vec2::splat(stats.sprite_size));
-            s
-        }
-        (Some(HandItem::VikingBeardedAxe), Some(assets)) => {
-            let mut s = Sprite::from_image(assets.viking_bearded_axe.clone());
-            s.custom_size = Some(Vec2::splat(stats.sprite_size));
-            s
-        }
-        (Some(HandItem::EmberClaymore), Some(assets)) => {
-            let mut s = Sprite::from_image(assets.ember_claymore.clone());
-            s.custom_size = Some(Vec2::splat(stats.sprite_size));
-            s
-        }
-        (Some(HandItem::NordicHuntingBow), Some(assets)) => {
-            let mut s = Sprite::from_image(assets.nordic_hunting_bow.clone());
-            s.custom_size = Some(Vec2::splat(stats.sprite_size));
-            s
-        }
+    let sprite = match (&active_weapon, assets.as_deref()) {
+        (Some(id), Some(assets)) => match assets.weapon_sprites.get(id) {
+            Some(handle) => {
+                let mut s = Sprite::from_image(handle.clone());
+                s.custom_size = Some(Vec2::splat(stats.sprite_size));
+                s
+            }
+            None => Sprite::from_color(stats.spark_color, Vec2::new(stats.sprite_size, 8.0)),
+        },
+        (Some(_), None) => Sprite::from_color(stats.spark_color, Vec2::new(stats.sprite_size, 8.0)),
         (None, _) => Sprite::from_color(
             Color::srgba(0.84, 0.94, 1.0, 0.72),
             Vec2::new(stats.sprite_size, 10.0),
         ),
-        _ => Sprite::from_color(stats.spark_color, Vec2::new(stats.sprite_size, 8.0)),
     };
     commands.spawn((
         sprite,
@@ -732,6 +723,7 @@ mod tests {
             .init_resource::<CursorWorldPos>()
             .init_resource::<HoveredEnemy>()
             .init_resource::<Time>()
+            .insert_resource(ItemRegistry::load_default())
             .add_systems(
                 Update,
                 (
@@ -814,12 +806,13 @@ mod tests {
 
     #[test]
     fn claymore_has_longer_reach_and_wider_cleave_than_frostbrand() {
+        let reg = ItemRegistry::load_default();
         let mut app = test_combat_app();
-        let mut inv = Inventory::starter(&GameLevel::Test);
-        inv.loot_items(&[
-            ItemId::Hand(HandItem::Frostbrand),
-            ItemId::Hand(HandItem::EmberClaymore),
-        ]);
+        let mut inv = Inventory::starter(&GameLevel::Test, &reg);
+        inv.loot_items(
+            &[ItemId::new("frostbrand"), ItemId::new("ember_claymore")],
+            &reg,
+        );
         let player_entity = app
             .world_mut()
             .spawn((
@@ -852,7 +845,7 @@ mod tests {
         app.world_mut()
             .get_mut::<Inventory>(player_entity)
             .unwrap()
-            .cycle_weapon();
+            .cycle_weapon(&reg);
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .reset_all();
@@ -899,9 +892,10 @@ mod tests {
 
     #[test]
     fn bow_draws_on_right_click_and_fires_arrow_on_release() {
+        let reg = ItemRegistry::load_default();
         let mut app = test_combat_app();
-        let mut inv = Inventory::starter(&GameLevel::Test);
-        inv.loot_items(&[ItemId::Hand(HandItem::NordicHuntingBow)]);
+        let mut inv = Inventory::starter(&GameLevel::Test, &reg);
+        inv.loot_items(&[ItemId::new("nordic_hunting_bow")], &reg);
         let player = app
             .world_mut()
             .spawn((

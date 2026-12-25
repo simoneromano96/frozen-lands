@@ -2,7 +2,7 @@ use bevy::prelude::*;
 
 use super::{enemy, tilemap, AnimatedProp, LevelScoped, PropAssets};
 use crate::{
-    inventory::{Chest, ChestKind, ClothingItem, HandItem, ItemId},
+    inventory::{Chest, ChestKind, ItemId, ItemRegistry},
     player::{Attackable, TrainingDummy},
 };
 
@@ -41,6 +41,7 @@ pub(super) fn prepare_level(
     wolf_texture: Handle<Image>,
     layouts: &mut Assets<TextureAtlasLayout>,
     props: &PropAssets,
+    registry: &ItemRegistry,
 ) {
     tilemap::spawn_test_layer(commands, exterior_tiles.clone(), 0.0, ground);
     tilemap::spawn_test_layer(commands, exterior_tiles, 0.1, arena);
@@ -61,7 +62,12 @@ pub(super) fn prepare_level(
         Chest {
             kind: ChestKind::Weapons,
             label: "Weapons Chest".into(),
-            contents: HandItem::ALL.into_iter().map(ItemId::Hand).collect(),
+            contents: registry
+                .all_ids()
+                .iter()
+                .filter(|id| registry.hand_def(id).is_some())
+                .cloned()
+                .collect(),
             opened: false,
         },
         LevelScoped,
@@ -83,20 +89,23 @@ pub(super) fn prepare_level(
         Chest {
             kind: ChestKind::Clothing,
             label: "Clothing Chest".into(),
-            contents: vec![
-                ItemId::Clothing(ClothingItem::WoolBaseShirt),
-                ItemId::Clothing(ClothingItem::QuiltedDoublet),
-                ItemId::Clothing(ClothingItem::ChainmailHauberk),
-                ItemId::Clothing(ClothingItem::FrostfurParka),
-                ItemId::Clothing(ClothingItem::CrimsonBearcloak),
-                ItemId::Clothing(ClothingItem::RangerGreaves),
-                ItemId::Clothing(ClothingItem::FurMittens),
-                ItemId::Clothing(ClothingItem::IronGauntlets),
-                ItemId::Clothing(ClothingItem::IronshodBoots),
-                ItemId::Clothing(ClothingItem::FrostScarf),
-                ItemId::Clothing(ClothingItem::WolfpeltHood),
-                ItemId::Clothing(ClothingItem::NordicSpangenhelm),
-            ],
+            contents: [
+                "wool_base_shirt",
+                "quilted_doublet",
+                "chainmail_hauberk",
+                "frostfur_parka",
+                "crimson_bearcloak",
+                "ranger_greaves",
+                "fur_mittens",
+                "iron_gauntlets",
+                "ironshod_boots",
+                "frost_scarf",
+                "wolfpelt_hood",
+                "nordic_spangenhelm",
+            ]
+            .into_iter()
+            .map(ItemId::new)
+            .collect(),
             opened: false,
         },
         LevelScoped,
@@ -236,11 +245,12 @@ mod tests {
 
     #[test]
     fn arena_spawns_wolves_chests_props_and_ground() {
+        let reg = ItemRegistry::load_default();
         let mut app = App::new();
         app.init_resource::<Assets<TextureAtlasLayout>>()
             .add_systems(
                 Startup,
-                |mut commands: Commands, mut layouts: ResMut<Assets<TextureAtlasLayout>>| {
+                move |mut commands: Commands, mut layouts: ResMut<Assets<TextureAtlasLayout>>| {
                     let props = PropAssets::placeholder(&mut layouts);
                     prepare_level(
                         &mut commands,
@@ -248,6 +258,7 @@ mod tests {
                         Handle::default(),
                         &mut layouts,
                         &props,
+                        &reg,
                     );
                 },
             );
@@ -287,12 +298,15 @@ mod tests {
 
     #[test]
     fn clothing_chest_transfers_items_and_auto_equips_empty_slots() {
+        let reg = ItemRegistry::load_default();
+        let startup_reg = reg.clone();
         let mut app = App::new();
         app.init_resource::<Assets<TextureAtlasLayout>>()
             .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(reg.clone())
             .add_systems(
                 Startup,
-                |mut commands: Commands, mut layouts: ResMut<Assets<TextureAtlasLayout>>| {
+                move |mut commands: Commands, mut layouts: ResMut<Assets<TextureAtlasLayout>>| {
                     let props = PropAssets::placeholder(&mut layouts);
                     prepare_level(
                         &mut commands,
@@ -300,6 +314,7 @@ mod tests {
                         Handle::default(),
                         &mut layouts,
                         &props,
+                        &startup_reg,
                     );
                 },
             )
@@ -308,7 +323,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Player::new(&GameLevel::Test),
-                Inventory::starter(&GameLevel::Test),
+                Inventory::starter(&GameLevel::Test, &reg),
                 Transform::from_xyz(110.0, 20.0, 2.0),
             ))
             .id();
@@ -328,6 +343,7 @@ mod tests {
     fn wolves_chase_and_attack_without_harming_infinite_health() {
         let mut app = App::new();
         app.init_resource::<Time>()
+            .init_resource::<ItemRegistry>()
             .add_systems(Update, update_enemies);
         let player = app
             .world_mut()
@@ -373,14 +389,16 @@ mod tests {
 
     #[test]
     fn armor_reduces_enemy_damage_and_triggers_hurt_action() {
+        let reg = ItemRegistry::load_default();
         let mut app = App::new();
         app.init_resource::<Time>()
+            .insert_resource(reg.clone())
             .add_systems(Update, update_enemies);
         let player = app
             .world_mut()
             .spawn((
                 Player::new(&GameLevel::Ron("levels/intro.ron".into())),
-                Inventory::starter(&GameLevel::Ron("levels/intro.ron".into())),
+                Inventory::starter(&GameLevel::Ron("levels/intro.ron".into()), &reg),
                 Transform::default(),
             ))
             .id();
@@ -406,11 +424,13 @@ mod tests {
 
     #[test]
     fn attacked_wolf_is_removed_before_it_can_hit_player() {
+        let reg = ItemRegistry::load_default();
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<crate::player::CursorWorldPos>()
             .init_resource::<crate::player::HoveredEnemy>()
+            .insert_resource(reg.clone())
             .add_systems(
                 Update,
                 (
@@ -420,8 +440,8 @@ mod tests {
                 )
                     .chain(),
             );
-        let mut inv = Inventory::starter(&GameLevel::Test);
-        inv.loot_items(&[ItemId::Hand(HandItem::EmberClaymore)]);
+        let mut inv = Inventory::starter(&GameLevel::Test, &reg);
+        inv.loot_items(&[ItemId::new("ember_claymore")], &reg);
         let player = app
             .world_mut()
             .spawn((
@@ -465,6 +485,7 @@ mod tests {
         app.init_resource::<Time>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<crate::player::CursorWorldPos>()
+            .init_resource::<ItemRegistry>()
             .add_systems(
                 Update,
                 (crate::player::handle_parry_and_bow, update_enemies).chain(),

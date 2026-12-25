@@ -5,6 +5,8 @@ mod tilemap;
 mod tileset;
 
 pub(crate) use enemy::Enemy;
+#[cfg(test)]
+pub(crate) use level::parse_level;
 
 use std::collections::HashMap;
 
@@ -13,13 +15,53 @@ use bevy::prelude::*;
 use bevy_ecs_tilemap::prelude::TilemapPlugin;
 
 use crate::{
-    inventory::{Chest, ChestKind, ClothingItem, HandItem, ItemId},
+    inventory::{
+        Chest, ChestKind, ItemCatalog, ItemCatalogLoader, ItemId, ItemRegistry, Inventory,
+    },
     player::{Attackable, Player, TrainingDummy},
     quest::{ActiveDialog, Npc, NpcQuestMarker, QuestJournal},
     GameLevel,
 };
 use level::{EntityKind, LevelDefinition, LevelDefinitionLoader};
 use tileset::{TilesetDefinition, TilesetDefinitionLoader};
+
+fn item_ids(names: &[&str]) -> Vec<ItemId> {
+    names.iter().map(|name| ItemId::new(*name)).collect()
+}
+
+fn spawn_level_chest(
+    commands: &mut Commands,
+    props: &PropAssets,
+    pos: Vec2,
+    kind: ChestKind,
+    label: String,
+    contents: Vec<ItemId>,
+) {
+    let image = match kind {
+        ChestKind::Weapons => props.weapons_chest_image.clone(),
+        ChestKind::Clothing => props.clothing_chest_image.clone(),
+    };
+    commands.spawn((
+        Sprite {
+            custom_size: Some(Vec2::splat(64.0)),
+            ..Sprite::from_atlas_image(
+                image,
+                TextureAtlas {
+                    layout: props.chest_layout.clone(),
+                    index: 0,
+                },
+            )
+        },
+        Transform::from_xyz(pos.x, pos.y, 1.5),
+        Chest {
+            kind,
+            label,
+            contents,
+            opened: false,
+        },
+        LevelScoped,
+    ));
+}
 
 pub(crate) const PORTAL_INTERACT_RANGE: f32 = 76.0;
 const PLAYER_FOOTPRINT_RADIUS: f32 = 14.0;
@@ -198,6 +240,10 @@ struct PendingWorldLevel {
     definition: Handle<LevelDefinition>,
     path: String,
     override_spawn: Option<[u32; 2]>,
+    apply_starter: bool,
+    item_pack_handles: Vec<Handle<ItemCatalog>>,
+    item_packs_requested: bool,
+    item_packs_merged: bool,
     tileset_handles: Vec<Handle<TilesetDefinition>>,
     tilesets_requested: bool,
 }
@@ -207,11 +253,16 @@ impl PendingWorldLevel {
         asset_server: &AssetServer,
         path: String,
         override_spawn: Option<[u32; 2]>,
+        apply_starter: bool,
     ) -> Self {
         Self {
             definition: asset_server.load(path.clone()),
             path,
             override_spawn,
+            apply_starter,
+            item_pack_handles: Vec::new(),
+            item_packs_requested: false,
+            item_packs_merged: false,
             tileset_handles: Vec::new(),
             tilesets_requested: false,
         }
@@ -237,10 +288,16 @@ fn setup(
     asset_server: Res<AssetServer>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     level: Res<GameLevel>,
+    registry: Res<ItemRegistry>,
 ) {
     match level.as_ref() {
         GameLevel::Ron(path) => {
-            commands.insert_resource(PendingWorldLevel::new(&asset_server, path.clone(), None));
+            commands.insert_resource(PendingWorldLevel::new(
+                &asset_server,
+                path.clone(),
+                None,
+                true,
+            ));
         }
         GameLevel::Test => {
             let props = PropAssets::load(&asset_server, &mut layouts);
@@ -250,6 +307,7 @@ fn setup(
                 asset_server.load(enemy::WOLF_TEXTURE_PATH),
                 &mut layouts,
                 &props,
+                &registry,
             );
         }
     }
@@ -261,9 +319,11 @@ fn setup_loaded_world(
     asset_server: Res<AssetServer>,
     definitions: Res<Assets<LevelDefinition>>,
     tileset_assets: Res<Assets<TilesetDefinition>>,
+    catalog_assets: Res<Assets<ItemCatalog>>,
+    mut registry: ResMut<ItemRegistry>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     mut quest_journal: Option<ResMut<QuestJournal>>,
-    mut player: Query<&mut Transform, With<Player>>,
+    mut player: Query<(&mut Transform, Option<&mut Inventory>), With<Player>>,
     pending: Option<ResMut<PendingWorldLevel>>,
 ) {
     let Some(mut pending) = pending else {
@@ -277,6 +337,45 @@ fn setup_loaded_world(
         }
         return;
     };
+
+    // Stage 1: preload and merge all declared .items.ron item packs before spawning
+    if !pending.item_packs_requested {
+        pending.item_packs_requested = true;
+        pending.item_pack_handles = definition
+            .item_packs
+            .iter()
+            .map(|p| asset_server.load(p.clone()))
+            .collect();
+        if !pending.item_pack_handles.is_empty() {
+            return;
+        }
+    }
+    if !pending.item_packs_merged {
+        for handle in &pending.item_pack_handles {
+            match catalog_assets.get(handle) {
+                Some(catalog) => registry.merge_catalog(catalog),
+                None => {
+                    if let LoadState::Failed(error) = asset_server.load_state(handle.id()) {
+                        error!(
+                            "Failed to preload item pack for level '{}': {error}",
+                            pending.path
+                        );
+                        commands.remove_resource::<PendingWorldLevel>();
+                    }
+                    return;
+                }
+            }
+        }
+        pending.item_packs_merged = true;
+        if let Err(error) = definition.validate_against_catalog(&registry) {
+            error!(
+                "Level '{}' failed item validation: {error}",
+                pending.path
+            );
+            commands.remove_resource::<PendingWorldLevel>();
+            return;
+        }
+    }
 
     // Stage 2: preload all declared .tileset.ron manifests before spawning the world
     if !pending.tilesets_requested {
@@ -371,140 +470,69 @@ fn setup_loaded_world(
                     enemy::spawn_wolf(&mut commands, texture.clone(), layout.clone(), pos.x, pos.y);
                 }
             }
-            EntityKind::CampsiteChest => {
+            EntityKind::CampsiteChest
+            | EntityKind::HallArmoryChest
+            | EntityKind::HallWardrobeChest
+            | EntityKind::WeaponsChest
+            | EntityKind::ClothingChest => {
                 if let Some(props) = &props {
-                    commands.spawn((
-                        Sprite {
-                            custom_size: Some(Vec2::splat(64.0)),
-                            ..Sprite::from_atlas_image(
-                                props.weapons_chest_image.clone(),
-                                TextureAtlas {
-                                    layout: props.chest_layout.clone(),
-                                    index: 0,
-                                },
-                            )
-                        },
-                        Transform::from_xyz(pos.x, pos.y, 1.5),
-                        Chest {
-                            kind: ChestKind::Weapons,
-                            label: "Campsite Chest".into(),
-                            contents: vec![
-                                ItemId::Hand(HandItem::VikingBeardedAxe),
-                                ItemId::Hand(HandItem::NordicHuntingBow),
-                                ItemId::Clothing(ClothingItem::WoolBaseShirt),
-                                ItemId::Clothing(ClothingItem::RangerGreaves),
-                            ],
-                            opened: false,
-                        },
-                        LevelScoped,
-                    ));
-                }
-            }
-            EntityKind::HallArmoryChest => {
-                if let Some(props) = &props {
-                    commands.spawn((
-                        Sprite {
-                            custom_size: Some(Vec2::splat(64.0)),
-                            ..Sprite::from_atlas_image(
-                                props.weapons_chest_image.clone(),
-                                TextureAtlas {
-                                    layout: props.chest_layout.clone(),
-                                    index: 0,
-                                },
-                            )
-                        },
-                        Transform::from_xyz(pos.x, pos.y, 1.5),
-                        Chest {
-                            kind: ChestKind::Weapons,
-                            label: "Hall Armory Chest".into(),
-                            contents: vec![
-                                ItemId::Hand(HandItem::ValkyrieIronShield),
-                                ItemId::Hand(HandItem::FrostLantern),
-                                ItemId::Clothing(ClothingItem::NordicSpangenhelm),
-                            ],
-                            opened: false,
-                        },
-                        LevelScoped,
-                    ));
-                }
-            }
-            EntityKind::HallWardrobeChest => {
-                if let Some(props) = &props {
-                    commands.spawn((
-                        Sprite {
-                            custom_size: Some(Vec2::splat(64.0)),
-                            ..Sprite::from_atlas_image(
-                                props.clothing_chest_image.clone(),
-                                TextureAtlas {
-                                    layout: props.chest_layout.clone(),
-                                    index: 0,
-                                },
-                            )
-                        },
-                        Transform::from_xyz(pos.x, pos.y, 1.5),
-                        Chest {
-                            kind: ChestKind::Clothing,
-                            label: "Hall Wardrobe Chest".into(),
-                            contents: vec![
-                                ItemId::Clothing(ClothingItem::ChainmailHauberk),
-                                ItemId::Clothing(ClothingItem::WolfpeltHood),
-                                ItemId::Clothing(ClothingItem::IronshodBoots),
-                            ],
-                            opened: false,
-                        },
-                        LevelScoped,
-                    ));
-                }
-            }
-            EntityKind::WeaponsChest => {
-                if let Some(props) = &props {
-                    commands.spawn((
-                        Sprite {
-                            custom_size: Some(Vec2::splat(64.0)),
-                            ..Sprite::from_atlas_image(
-                                props.weapons_chest_image.clone(),
-                                TextureAtlas {
-                                    layout: props.chest_layout.clone(),
-                                    index: 0,
-                                },
-                            )
-                        },
-                        Transform::from_xyz(pos.x, pos.y, 1.5),
-                        Chest {
-                            kind: ChestKind::Weapons,
-                            label: "Weapons Chest".into(),
-                            contents: HandItem::ALL.into_iter().map(ItemId::Hand).collect(),
-                            opened: false,
-                        },
-                        LevelScoped,
-                    ));
-                }
-            }
-            EntityKind::ClothingChest => {
-                if let Some(props) = &props {
-                    commands.spawn((
-                        Sprite {
-                            custom_size: Some(Vec2::splat(64.0)),
-                            ..Sprite::from_atlas_image(
-                                props.clothing_chest_image.clone(),
-                                TextureAtlas {
-                                    layout: props.chest_layout.clone(),
-                                    index: 0,
-                                },
-                            )
-                        },
-                        Transform::from_xyz(pos.x, pos.y, 1.5),
-                        Chest {
-                            kind: ChestKind::Clothing,
-                            label: "Clothing Chest".into(),
-                            contents: ClothingItem::ALL
-                                .into_iter()
-                                .map(ItemId::Clothing)
+                    let (kind, default_label, default_contents) = match entity.kind {
+                        EntityKind::CampsiteChest => (
+                            ChestKind::Weapons,
+                            "Campsite Chest",
+                            item_ids(&[
+                                "viking_bearded_axe",
+                                "nordic_hunting_bow",
+                                "wool_base_shirt",
+                                "ranger_greaves",
+                            ]),
+                        ),
+                        EntityKind::HallArmoryChest => (
+                            ChestKind::Weapons,
+                            "Hall Armory Chest",
+                            item_ids(&[
+                                "valkyrie_iron_shield",
+                                "frost_lantern",
+                                "nordic_spangenhelm",
+                            ]),
+                        ),
+                        EntityKind::HallWardrobeChest => (
+                            ChestKind::Clothing,
+                            "Hall Wardrobe Chest",
+                            item_ids(&[
+                                "chainmail_hauberk",
+                                "wolfpelt_hood",
+                                "ironshod_boots",
+                            ]),
+                        ),
+                        EntityKind::WeaponsChest => (
+                            ChestKind::Weapons,
+                            "Weapons Chest",
+                            registry
+                                .all_ids()
+                                .iter()
+                                .filter(|id| registry.hand_def(id).is_some())
+                                .cloned()
                                 .collect(),
-                            opened: false,
-                        },
-                        LevelScoped,
-                    ));
+                        ),
+                        EntityKind::ClothingChest => (
+                            ChestKind::Clothing,
+                            "Clothing Chest",
+                            registry
+                                .all_ids()
+                                .iter()
+                                .filter(|id| registry.clothing_def(id).is_some())
+                                .cloned()
+                                .collect(),
+                        ),
+                        _ => unreachable!(),
+                    };
+                    let label = entity
+                        .label
+                        .clone()
+                        .unwrap_or_else(|| default_label.to_string());
+                    let contents = entity.items.clone().unwrap_or(default_contents);
+                    spawn_level_chest(&mut commands, props, pos, kind, label, contents);
                 }
             }
             EntityKind::WeaponRack => {
@@ -701,9 +729,14 @@ fn setup_loaded_world(
         .map(|[sx, sy]| tile_to_world(sx, sy, definition.size, definition.tile_size))
         .or(spawn_pos);
     if let Some(pos) = final_spawn {
-        if let Ok(mut transform) = player.single_mut() {
+        if let Ok((mut transform, inventory)) = player.single_mut() {
             transform.translation.x = pos.x;
             transform.translation.y = pos.y;
+            if pending.apply_starter {
+                if let (Some(starter), Some(mut inv)) = (&definition.starter_items, inventory) {
+                    *inv = Inventory::from_starter_items(starter, &registry);
+                }
+            }
         }
     }
 
@@ -779,6 +812,7 @@ fn check_level_portals(
         &asset_server,
         portal.target_level.clone(),
         Some(portal.target_spawn),
+        false,
     ));
 }
 
@@ -786,10 +820,13 @@ pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
-        app.init_asset::<LevelDefinition>()
+        app.init_resource::<ItemRegistry>()
+            .init_asset::<LevelDefinition>()
             .register_asset_loader(LevelDefinitionLoader)
             .init_asset::<TilesetDefinition>()
             .register_asset_loader(TilesetDefinitionLoader)
+            .init_asset::<ItemCatalog>()
+            .register_asset_loader(ItemCatalogLoader)
             .add_plugins(TilemapPlugin)
             .add_systems(Startup, setup)
             .add_systems(
@@ -823,16 +860,23 @@ mod tests {
             .register_asset_loader(LevelDefinitionLoader)
             .init_asset::<TilesetDefinition>()
             .register_asset_loader(TilesetDefinitionLoader)
+            .init_asset::<ItemCatalog>()
+            .register_asset_loader(ItemCatalogLoader)
+            .init_resource::<ItemRegistry>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<QuestJournal>()
             .insert_resource(GameLevel::Ron("levels/intro.ron".into()))
             .add_systems(Startup, setup)
             .add_systems(Update, (setup_loaded_world, check_level_portals).chain());
+        let registry = app.world().resource::<ItemRegistry>().clone();
         let player = app
             .world_mut()
             .spawn((
                 Player::new(&GameLevel::Ron("levels/intro.ron".into())),
-                crate::inventory::Inventory::starter(&GameLevel::Ron("levels/intro.ron".into())),
+                crate::inventory::Inventory::starter(
+                    &GameLevel::Ron("levels/intro.ron".into()),
+                    &registry,
+                ),
                 Transform::default(),
             ))
             .id();

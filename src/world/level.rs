@@ -8,7 +8,10 @@ use bevy::{
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-use crate::quest::{NpcAppearance, QuestDefinition};
+use crate::{
+    inventory::{ItemId, ItemRegistry},
+    quest::{NpcAppearance, QuestDefinition},
+};
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct LevelConnection {
@@ -44,6 +47,10 @@ pub(crate) struct LevelDefinition {
     pub metadata: BTreeMap<String, String>,
     #[serde(default)]
     pub tilesets: Vec<String>,
+    #[serde(default)]
+    pub item_packs: Vec<String>,
+    #[serde(default)]
+    pub starter_items: Option<Vec<ItemId>>,
     pub size: [u32; 2],
     pub tile_size: [u32; 2],
     pub layers: Vec<TileLayer>,
@@ -198,8 +205,70 @@ impl LevelDefinition {
             }
         }
 
+        if self.item_packs.iter().any(|pack| pack.trim().is_empty()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "item_packs entries must be non-empty asset paths",
+            ));
+        }
+
         Ok(())
     }
+
+    /// Cross-validates every item reference in this level against the registry.
+    /// Call after merging this level's `item_packs` into the registry.
+    pub(crate) fn validate_against_catalog(
+        &self,
+        registry: &ItemRegistry,
+    ) -> Result<(), io::Error> {
+        for pack in &self.item_packs {
+            if !asset_file_exists(pack) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("item pack '{}' does not exist under assets/", pack),
+                ));
+            }
+        }
+        let check = |id: &ItemId, context: &str| -> Result<(), io::Error> {
+            if registry.get(id).is_none() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "level '{}': {context} references unknown item '{}'",
+                        self.title,
+                        id.as_str()
+                    ),
+                ));
+            }
+            Ok(())
+        };
+        if let Some(items) = &self.starter_items {
+            for item in items {
+                check(item, "starter_items")?;
+            }
+        }
+        for entity in &self.entities {
+            if let Some(items) = &entity.items {
+                for item in items {
+                    check(item, "entity items")?;
+                }
+            }
+        }
+        for quest in &self.quests {
+            for reward in &quest.rewards {
+                check(reward, &format!("quest '{}' reward", quest.id))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn asset_file_exists(rel_path: &str) -> bool {
+    std::path::Path::new("assets").join(rel_path).exists()
+        || std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join(rel_path)
+            .exists()
 }
 
 pub(crate) fn parse_level(bytes: &[u8]) -> Result<LevelDefinition, io::Error> {
@@ -254,6 +323,10 @@ pub(crate) struct LevelEntity {
     pub kind: EntityKind,
     pub x: u32,
     pub y: u32,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub items: Option<Vec<ItemId>>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -348,5 +421,66 @@ mod tests {
             connections: [(id: "c", label: "Exit", x: 10, y: 0, target_level: "levels/intro.ron", target_spawn: (0, 0))],
         )"#;
         assert!(parse_level(ron.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn level_cross_validation_catches_unknown_reward_and_pack_ids() {
+        let registry = ItemRegistry::load_default();
+
+        let unknown_reward = r#"(
+            title: "Bad Reward",
+            introduction: "",
+            size: (4, 4),
+            tile_size: (64, 64),
+            layers: [(name: "g", texture: Some("tiles/frostland_exterior.png"), depth: 0.0, tiles: [])],
+            entities: [(kind: PlayerSpawn, x: 0, y: 0)],
+            quests: [(
+                id: "q",
+                title: "Q",
+                summary: "",
+                giver_npc: "n",
+                objective: TalkToNpc(npc_id: "n"),
+                offer_dialog: [],
+                complete_dialog: [],
+                rewards: ["not_a_real_item"],
+            )],
+        )"#;
+        let def = parse_level(unknown_reward.as_bytes()).unwrap();
+        assert!(def.validate_against_catalog(&registry).is_err());
+
+        let unknown_chest_item = r#"(
+            title: "Bad Chest",
+            introduction: "",
+            size: (4, 4),
+            tile_size: (64, 64),
+            layers: [(name: "g", texture: Some("tiles/frostland_exterior.png"), depth: 0.0, tiles: [])],
+            entities: [
+                (kind: PlayerSpawn, x: 0, y: 0),
+                (kind: CampsiteChest, x: 1, y: 1, label: Some("Custom Chest"), items: Some(["ghost_sword"])),
+            ],
+        )"#;
+        let def = parse_level(unknown_chest_item.as_bytes()).unwrap();
+        assert!(def.validate_against_catalog(&registry).is_err());
+
+        let missing_pack = r#"(
+            title: "Missing Pack",
+            introduction: "",
+            size: (4, 4),
+            tile_size: (64, 64),
+            item_packs: ["items/does_not_exist.items.ron"],
+            layers: [(name: "g", texture: Some("tiles/frostland_exterior.png"), depth: 0.0, tiles: [])],
+            entities: [(kind: PlayerSpawn, x: 0, y: 0)],
+        )"#;
+        let def = parse_level(missing_pack.as_bytes()).unwrap();
+        assert!(def.validate_against_catalog(&registry).is_err());
+
+        for shipped in [
+            include_str!("../../assets/levels/intro.ron"),
+            include_str!("../../assets/levels/longhouse_interior.ron"),
+        ] {
+            let def = parse_level(shipped.as_bytes()).unwrap();
+            def.validate_against_catalog(&registry)
+                .expect("shipped level must resolve against core registry");
+        }
     }
 }

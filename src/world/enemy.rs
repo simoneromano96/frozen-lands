@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
 use crate::{
-    inventory::{Inventory, InventoryUiState},
+    inventory::{Inventory, InventoryUiState, ItemRegistry},
     player::{spawn_hit_effect, Attackable, CombatState, Health, Player},
     quest::ActiveDialog,
 };
@@ -84,6 +84,7 @@ pub(super) fn update_enemies(
     mut commands: Commands,
     time: Res<Time>,
     dialog: Option<Res<ActiveDialog>>,
+    registry: Res<ItemRegistry>,
     mut ui_state: Option<ResMut<InventoryUiState>>,
     mut player: Query<
         (&mut Player, &Transform, Option<&Inventory>, Option<&mut CombatState>),
@@ -168,7 +169,7 @@ pub(super) fn update_enemies(
                     }
                 } else {
                     let takes_damage = matches!(&player.health, Health::Finite(_));
-                    let armor = inventory.map_or(0.0, Inventory::total_armor);
+                    let armor = inventory.map_or(0.0, |inv| inv.total_armor(&registry));
                     let effective_damage = (ATTACK_DAMAGE - armor).max(1.0);
                     player.health.damage(effective_damage);
                     if takes_damage {

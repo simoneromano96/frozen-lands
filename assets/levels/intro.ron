@@ -190,8 +190,8 @@
                 (speaker: "Blacksmith Torvald", text: "Take this Nordic oak shield and fur mittens. Pair a shield with your Frostbrand — or wield a two-handed blade!"),
             ],
             rewards: [
-                Hand(NordicOakShield),
-                Clothing(FurMittens),
+                "nordic_oak_shield",
+                "fur_mittens",
             ],
         ),
         (
@@ -212,8 +212,8 @@
                 (speaker: "Scout Freya", text: "Take the Hearthfire Claymore and this Crimson Bearcloak. Try hovering over items in your inventory [I] to compare stats!"),
             ],
             rewards: [
-                Hand(EmberClaymore),
-                Clothing(CrimsonBearcloak),
+                "ember_claymore",
+                "crimson_bearcloak",
             ],
         ),
     ],
