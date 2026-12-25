@@ -9,7 +9,8 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use crate::inventory::{
-    ClothingSlot, HandSlot, Inventory, InventoryUiState, ItemIcons, ItemId, ItemRegistry,
+    BodyRegion, ClothingSlot, HandSlot, Inventory, InventoryUiState, ItemIcons, ItemId,
+    ItemRegistry,
 };
 use crate::world::{LevelWalkability, YSorted};
 use crate::GameLevel;
@@ -234,6 +235,120 @@ pub struct HeroVisualAssets {
     pub base_sheet: Handle<Image>,
     pub atlas_layout: Handle<TextureAtlasLayout>,
     pub clothing_sheets: HashMap<ItemId, Handle<Image>>,
+    pub body_region_masks: HashMap<BodyRegion, Handle<Image>>,
+    pub masked_base_sheets: HashMap<u8, Handle<Image>>,
+}
+
+impl HeroVisualAssets {
+    pub(crate) fn base_sheet_for(&self, hidden_bits: u8) -> Handle<Image> {
+        if hidden_bits == 0 {
+            self.base_sheet.clone()
+        } else {
+            self.masked_base_sheets
+                .get(&hidden_bits)
+                .cloned()
+                .unwrap_or_else(|| self.base_sheet.clone())
+        }
+    }
+}
+
+/// Bitmask of base body regions hidden by the currently equipped clothing.
+pub(crate) fn hidden_region_bits(inventory: &Inventory, registry: &ItemRegistry) -> u8 {
+    let mut bits = 0_u8;
+    for (_, item) in inventory.equipped_clothing.iter() {
+        if let Some(item) = item {
+            for region in registry.hides(&item) {
+                bits |= region.bit();
+            }
+        }
+    }
+    bits
+}
+
+/// Zeroes RGBA pixels on the base sheet covered by any active body-region mask.
+fn apply_hidden_regions(base_data: &mut [u8], masks: &[(BodyRegion, Vec<u8>)], hidden_bits: u8) {
+    let pixels = base_data.len() / 4;
+    let mut hidden = vec![false; pixels];
+    for (region, mask) in masks {
+        if hidden_bits & region.bit() == 0 {
+            continue;
+        }
+        let mask_pixels = (mask.len() / 4).min(pixels);
+        for (i, flag) in hidden.iter_mut().enumerate().take(mask_pixels) {
+            if mask[i * 4 + 3] > 127 {
+                *flag = true;
+            }
+        }
+    }
+    for (i, is_hidden) in hidden.iter().enumerate() {
+        if *is_hidden {
+            base_data[i * 4..i * 4 + 4].fill(0);
+        }
+    }
+}
+
+fn sync_hero_base_sheet(
+    mut images: ResMut<Assets<Image>>,
+    visuals: Option<ResMut<HeroVisualAssets>>,
+    registry: Res<ItemRegistry>,
+    mut players: Query<(&Inventory, &mut Sprite), With<Player>>,
+) {
+    let Some(mut visuals) = visuals else {
+        return;
+    };
+    let Ok((inventory, mut player_sprite)) = players.single_mut() else {
+        return;
+    };
+    let bits = hidden_region_bits(inventory, &registry);
+    if bits == 0 {
+        let base = visuals.base_sheet.clone();
+        if player_sprite.image != base {
+            player_sprite.image = base;
+        }
+        return;
+    }
+    if let Some(handle) = visuals.masked_base_sheets.get(&bits).cloned() {
+        if player_sprite.image != handle {
+            player_sprite.image = handle;
+        }
+        return;
+    }
+    let base_handle = visuals.base_sheet.clone();
+    let Some(base_img) = images.get(&base_handle).cloned() else {
+        return;
+    };
+    let Some(mut base_data) = base_img.data.clone() else {
+        return;
+    };
+    let mut masks: Vec<(BodyRegion, Vec<u8>)> = Vec::new();
+    for region in BodyRegion::ALL {
+        if bits & region.bit() == 0 {
+            continue;
+        }
+        let Some(handle) = visuals.body_region_masks.get(&region).cloned() else {
+            return;
+        };
+        let Some(mask_img) = images.get(&handle) else {
+            return;
+        };
+        if mask_img.width() != base_img.width()
+            || mask_img.height() != base_img.height()
+            || mask_img.data.as_ref().is_none_or(|data| data.len() != base_data.len())
+        {
+            return;
+        }
+        if let Some(mask_data) = mask_img.data.clone() {
+            masks.push((region, mask_data));
+        }
+    }
+    apply_hidden_regions(&mut base_data, &masks, bits);
+    let mut masked = base_img;
+    masked.data = Some(base_data);
+    let handle = images.add(masked);
+    visuals.masked_base_sheets.insert(bits, handle.clone());
+    if player_sprite.image != handle {
+        player_sprite.image = handle;
+    }
 }
 
 fn sync_equipment_assets(
@@ -606,6 +721,10 @@ fn setup(
     registry: Res<ItemRegistry>,
 ) {
     let base_sheet = asset_server.load("player/spritesheet.png");
+    let body_region_masks: HashMap<BodyRegion, Handle<Image>> = BodyRegion::ALL
+        .into_iter()
+        .map(|region| (region, asset_server.load(region.mask_path())))
+        .collect();
     let mut weapon_sprites = HashMap::new();
     let mut clothing_sheets = HashMap::new();
     for id in registry.all_ids() {
@@ -686,7 +805,13 @@ fn setup(
         ));
     }
 
-    commands.insert_resource(HeroVisualAssets { base_sheet, atlas_layout, clothing_sheets });
+    commands.insert_resource(HeroVisualAssets {
+        base_sheet,
+        atlas_layout,
+        clothing_sheets,
+        body_region_masks,
+        masked_base_sheets: HashMap::new(),
+    });
 
     commands.spawn((
         HealthUi,
@@ -725,6 +850,7 @@ impl Plugin for PlayerPlugin {
                     update_target_reticle,
                     player_animations,
                     sync_equipment_assets,
+                    sync_hero_base_sheet,
                     sync_clothing_layers,
                     sync_hand_layers,
                 )
@@ -1119,5 +1245,31 @@ mod tests {
         let (main_v, off_v, _, _) = hand_state(&mut app);
         assert_eq!(main_v, Visibility::Inherited);
         assert_eq!(off_v, Visibility::Hidden);
+    }
+
+    #[test]
+    fn body_region_masks_hide_base_regions_from_equipped_clothing() {
+        let reg = ItemRegistry::load_default();
+        let mut inv = Inventory::starter(&GameLevel::Test, &reg);
+        assert_eq!(hidden_region_bits(&inv, &reg), 0);
+
+        let hood = ItemId::new("wolfpelt_hood");
+        let gauntlets = ItemId::new("iron_gauntlets");
+        inv.loot_items(&[hood.clone(), gauntlets], &reg);
+        assert_eq!(
+            hidden_region_bits(&inv, &reg),
+            BodyRegion::Hair.bit() | BodyRegion::Hands.bit()
+        );
+
+        assert!(inv.toggle_equip(&hood, &reg));
+        assert_eq!(hidden_region_bits(&inv, &reg), BodyRegion::Hands.bit());
+
+        let mut base_data = vec![255_u8; 8];
+        let mut hair_mask = vec![0_u8; 8];
+        hair_mask[3] = 255;
+        let masks = vec![(BodyRegion::Hair, hair_mask)];
+        apply_hidden_regions(&mut base_data, &masks, BodyRegion::Hair.bit());
+        assert_eq!(&base_data[0..4], &[0, 0, 0, 0]);
+        assert_eq!(&base_data[4..8], &[255, 255, 255, 255]);
     }
 }

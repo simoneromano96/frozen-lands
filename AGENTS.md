@@ -23,6 +23,7 @@
   - Layers contain **garment pixels only** (no ground shadow). They must stay transparent wherever lower renders should show: parted coat fronts reveal inner layers, base/mid/outer layers never cover legs or head, trousers/shoes never overwrite upper wear.
   - `head_scarf` and `head_hood` occupy the Helmet slot. `head_helm` keeps the nasal guard on front/side rows and hides it on `Up/UpLeft/UpRight`. `head_hood` hides hair, adds shoulder pelt on back rows, and covers stray base hair with a fur cap.
   - Inventory paper-doll preview uses frame index 0 of each sheet.
+  - **Layered 2D sheets + masks prototype (hero only, 2026-12-25):** `assets/player/body_regions/{hair,hands}.png` are `4608×2048` RGBA region-mask sheets aligned to the hero atlas. `ClothingDefinition.hides: Vec<BodyRegion>` (default empty; values `Hair`, `Hands`) in `equipment.items.ron` declares base regions hidden while equipped; `src/player` builds/caches masked copies of the base sheet by hidden-region bitmask (`HeroVisualAssets.masked_base_sheets`, `sync_hero_base_sheet`, pure `apply_hidden_regions`) and both world sprite and paper doll use `base_sheet_for(bits)`. Prototype configuration: `head_hood`/`head_helm` (rebuilt garment-only) hide `Hair`; `gloves_fur`/`gloves_iron` hide `Hands`; `head_scarf` and all body/outer layers hide nothing (open coats keep revealing inner layers). Other 13 clothing sheets are not migrated to garment-only yet. Mask/head rebuild scripts live at `/tmp/opencode/pipeline/proto_masks.py` and `proto_rebuild_heads.py`; preview at `/tmp/opencode/hero_prototype_preview.png`.
   - **Asset-generation invariants (mandatory for every regenerated/edited clothing layer):**
     - **Garment pixels only:** never extract a garment from a full dressed character with a global color key. Outer/base/mid layers must have zero alpha over the head/hair/face and no leg/boot bits below the hem; `head_scarf`/`head_hood`/`head_helm` keep only the garment (the base head/face/hair renders underneath — do not copy the source head/face/woad or rectangular shoulder/tunic patches into the layer); no ground shadow.
     - **Align to the base body, never the full-figure bounding box:** asymmetric coats shift bbox centers in profile rows (the fur parka needed ≈-6 px on `Left`, ≈-15 px on `Right`, and ±1–6 px on other rows at 512 px source resolution). Align with base head/hair center + shoulders/feet landmarks and verify no horizontal drift against the base frame on every row/frame.
@@ -36,6 +37,27 @@
 - **Story canon**: `STORY.md` is the lore bible. The game follows Cassian (the Winterholme background story is history/legend, not present-day characters), and the hidden truth about the Azurine meteorites is **not yet revealed in-game** — do not surface it in dialog or quests.
 
 ## 3. Decision & Change Log (newest first — add new entries directly below this line)
+
+### 2026-12-25 — Add git workflow rule for AI agents
+
+- **Task**: User asked to update `AGENTS.md` so AI agents create a feature branch and make small atomic commits.
+- **Decisions**: Added `## 5. Git workflow` (and renumbered Run and test to `## 6`): agents must branch off `master` onto a feature branch (e.g. `ai/<task-slug>`), commit small logical atomic changes with clear messages, leave unrelated/pre-existing working-tree edits untouched, and only commit/merge when asked.
+- **Files changed**: `AGENTS.md`.
+- **Verification**: docs-only; reviewed rendered sections/links.
+- **Caveats / follow-ups**: Working tree had unrelated in-progress edits (layered-mask prototype files); left uncommitted and no branch/commit was created for this docs-only change.
+
+### 2026-12-25 — Prototype layered 2D sheets + masks on the hero
+
+- **Task**: User asked for a basic prototype of the Layered 2D Sheets + Masks architecture on the hero (without migrating all 15 clothing sheets): generate hero body-region masks, allow items to hide base regions, and demonstrate with clean garment-only head slots; weapons/hand items deferred.
+- **Decisions**
+  - Generated base region masks `assets/player/body_regions/hair.png` and `hands.png` (`4608×2048` RGBA, white RGB + alpha coverage) from the base sheet per frame: hair = main copper hair component near the head (excluding arms/beard/face); hands/forearms = skin components in arm zone. Masks hide base pixels only; base remains the full visual sheet.
+  - Added `BodyRegion { Hair, Hands }` + `ClothingDefinition.hides: Vec<BodyRegion>` (`#[serde(default)]`) to the equipment catalog, with validation/existing asset tests updated; `ItemDefinition::clothing_hides` and `ItemRegistry::hides` expose it.
+  - Added runtime prototype in `src/player/mod.rs`: `hidden_region_bits(inventory, registry)` unions active hides; `sync_hero_base_sheet` masks/caches base-sheet variants in `Assets<Image>` keyed by bitmask (`HeroVisualAssets.masked_base_sheets`, fallback `base_sheet` until async assets load); `apply_hidden_regions` zeroes RGBA pixels where active region-mask alpha >127. Inventory paper doll uses `hidden_region_bits` + `base_sheet_for`.
+  - Rebuilt `assets/player/clothing/head_hood.png` and `head_helm.png` garment-only for all 8×18 frames from existing generated source grids (`owned_face=False` + color filters removing skin/hair/blue base-shoulder pixels); `head_scarf` was already garment-only. Configured `wolfpelt_hood`/`nordic_spangenhelm` → `hides: [Hair]`, `fur_mittens`/`iron_gauntlets` → `hides: [Hands]`; `frost_scarf` and body/outer layers hide nothing.
+  - Kept legacy clothing layers for the other 13 sheets for now; prototype preview generated at `/tmp/opencode/hero_prototype_preview.png`.
+- **Files changed**: `src/inventory/catalog.rs`; `src/inventory/mod.rs`; `src/inventory/ui.rs`; `src/player/mod.rs`; `assets/items/equipment.items.ron`; `assets/player/body_regions/{hair,hands}.png`; `assets/player/clothing/{head_hood,head_helm}.png`; `AGENTS.md`.
+- **Verification**: `cargo test` → 45 passed, 0 failed (includes new `body_region_masks_hide_base_regions_from_equipped_clothing`, catalog hides assertions, mask dimension assertions); `cargo clippy --all-targets -- -D warnings` clean; Python composites across all 8 directions for base/hood/helm/scarf/gauntlets/full outfits and full-reframes preview checked.
+- **Caveats / follow-ups**: `head_hood`/`head_helm` garment-only rebuild is a prototype-quality filter (some fur/shoulder edge roughness); `gloves_fur`/`gloves_iron` layers are still legacy assets (hide mask removes base hands/forearms, acceptable in preview but should be regenerated garment-only); other 13 sheets still have legacy extraction issues (`outer_crimson`, `base_linen`, etc.); `apply_hidden_regions` assumes RGBA8 asset buffers and sync system waits for async images at runtime. Next step: regenerate all 15 garment-only sheets and evaluate in-game via `--test-level` clothing chest or inventory.
 
 ### 2026-12-25 — Fix fur parka/linen/scarf layer artifacts + asset-generation rules
 
@@ -145,7 +167,13 @@ Skill sets live in their own files under `.agents/skills/`; this file only links
 - **Rust skills** — [.agents/skills/rust-skills/SKILL.md](.agents/skills/rust-skills/SKILL.md): the Rust rules index formerly embedded below the Decision & Change Log in this file (268 rules across 26 categories). Use it whenever editing `.rs` files or `Cargo.toml`, fixing borrow-checker/lifetime/Send errors, designing a public API, writing async or unsafe code, or tuning performance. The `rules/<id>.md` files it references are not vendored — fetch them from the `leonardomso/rust-skills` URL given in that file (single-file install), as before.
 - **In-game abilities (skill set)** — [.agents/skills/frozen-lands-abilities/SKILL.md](.agents/skills/frozen-lands-abilities/SKILL.md): Cassian's hotbar slots 1–0, mana/cooldown rules, and per-skill effects/numbers. Read it before touching `src/abilities/`, the hotbar, mana, cooldowns, or spell projectiles. When adding/changing a skill, update the code, that file's table, the README Controls line, and the ability tests together.
 
-## 5. Run and test
+## 5. Git workflow
+
+- AI agents must create a dedicated feature branch before making changes (e.g. `feature/<short-task-slug>`) — never commit directly to `master`.
+- Keep commits small and atomic: one logical change per commit, with a clear message. Do not bundle unrelated changes; leave pre-existing working-tree edits from the user or other sessions untouched.
+- Only commit/merge when asked; if working on an existing dirty tree, stage only the files belonging to the current task.
+
+## 6. Run and test
 
 ```sh
 cargo run                                                   # default: levels/intro.ron

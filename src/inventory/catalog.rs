@@ -89,12 +89,39 @@ pub struct HandDefinition {
     pub weapon: Option<WeaponStatsDef>,
 }
 
+/// Semantic regions of the base hero sheet that a clothing item can hide while equipped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub enum BodyRegion {
+    Hair,
+    Hands,
+}
+
+impl BodyRegion {
+    pub const ALL: [Self; 2] = [Self::Hair, Self::Hands];
+
+    pub const fn bit(self) -> u8 {
+        match self {
+            Self::Hair => 1 << 0,
+            Self::Hands => 1 << 1,
+        }
+    }
+
+    pub const fn mask_path(self) -> &'static str {
+        match self {
+            Self::Hair => "player/body_regions/hair.png",
+            Self::Hands => "player/body_regions/hands.png",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct ClothingDefinition {
     pub slot: ClothingSlot,
     pub armor: f64,
     pub warmth: i32,
     pub sheet: String,
+    #[serde(default)]
+    pub hides: Vec<BodyRegion>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -167,6 +194,13 @@ impl ItemDefinition {
         match &self.kind {
             ItemKind::Clothing(clothing) => Some(clothing.sheet.as_str()),
             ItemKind::Hand(_) => None,
+        }
+    }
+
+    pub fn clothing_hides(&self) -> &[BodyRegion] {
+        match &self.kind {
+            ItemKind::Clothing(clothing) => clothing.hides.as_slice(),
+            ItemKind::Hand(_) => &[],
         }
     }
 
@@ -523,6 +557,10 @@ impl ItemRegistry {
         self.get(id).and_then(ItemDefinition::clothing_slot)
     }
 
+    pub fn hides(&self, id: &ItemId) -> &[BodyRegion] {
+        self.get(id).map(ItemDefinition::clothing_hides).unwrap_or(&[])
+    }
+
     pub fn weapon_stats(&self, id: &ItemId) -> WeaponStats {
         self.hand_def(id)
             .and_then(|hand| hand.weapon.as_ref())
@@ -667,6 +705,15 @@ mod tests {
             registry.get(&bearcloak).unwrap().sheet_path(),
             Some("player/clothing/outer_crimson.png")
         );
+        let hood = ItemId::new("wolfpelt_hood");
+        let helm = ItemId::new("nordic_spangenhelm");
+        let gauntlets = ItemId::new("iron_gauntlets");
+        let scarf = ItemId::new("frost_scarf");
+        assert_eq!(registry.hides(&hood), &[BodyRegion::Hair]);
+        assert_eq!(registry.hides(&helm), &[BodyRegion::Hair]);
+        assert_eq!(registry.hides(&gauntlets), &[BodyRegion::Hands]);
+        assert!(registry.hides(&scarf).is_empty());
+        assert!(registry.hides(&bearcloak).is_empty());
 
         for id in registry.all_ids() {
             let def = registry.get(id).unwrap();

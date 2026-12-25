@@ -1,7 +1,9 @@
 mod catalog;
 pub(crate) mod ui;
 
-pub use catalog::{ItemCatalog, ItemCatalogLoader, ItemDefinition, ItemId, ItemRegistry, ItemRole};
+pub use catalog::{
+    BodyRegion, ItemCatalog, ItemCatalogLoader, ItemDefinition, ItemId, ItemRegistry, ItemRole,
+};
 
 use std::collections::HashMap;
 
@@ -1070,6 +1072,8 @@ mod tests {
         assert_eq!(read_png_dims("tiles/frostland_exterior.png"), (1024, 1024));
         assert_eq!(read_png_dims("tiles/viking_interior.png"), (1024, 1024));
         assert_eq!(read_png_dims("player/spritesheet.png"), (4608, 2048));
+        assert_eq!(read_png_dims("player/body_regions/hair.png"), (4608, 2048));
+        assert_eq!(read_png_dims("player/body_regions/hands.png"), (4608, 2048));
         assert_eq!(read_png_dims("player/sword.png"), (512, 512));
         assert_eq!(read_png_dims("enemies/frost_wolf.png"), (1536, 2048));
 
