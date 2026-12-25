@@ -1,7 +1,10 @@
 use bevy::prelude::*;
 
-use super::enemy;
-use super::tilemap;
+use super::{enemy, tilemap, AnimatedProp, PropAssets};
+use crate::{
+    inventory::{Chest, ChestKind, ClothingItem, ItemId, SwordVariant},
+    player::{Attackable, TrainingDummy},
+};
 
 fn ground(x: u32, y: u32) -> Option<u32> {
     let grass = match (x * 11 + y * 7) % 13 {
@@ -38,9 +41,133 @@ pub(super) fn prepare_level(
     commands: &mut Commands,
     farmland: Handle<Image>,
     layouts: &mut Assets<TextureAtlasLayout>,
+    props: &PropAssets,
 ) {
     tilemap::spawn_test_layer(commands, farmland.clone(), 0.0, ground);
     tilemap::spawn_test_layer(commands, farmland.clone(), 0.1, arena);
+
+    // Weapons chest (both sword variants)
+    commands.spawn((
+        Sprite::from_atlas_image(
+            props.weapons_chest_image.clone(),
+            TextureAtlas {
+                layout: props.chest_layout.clone(),
+                index: 0,
+            },
+        ),
+        Transform::from_xyz(-110.0, 64.0, 1.5),
+        Chest {
+            kind: ChestKind::Weapons,
+            label: "Weapons Chest",
+            contents: vec![
+                ItemId::Weapon(SwordVariant::Frostbrand),
+                ItemId::Weapon(SwordVariant::EmberClaymore),
+            ],
+            opened: false,
+        },
+    ));
+
+    // Clothing chest (layered coats, headgear, inner chainmail, trousers & boots)
+    commands.spawn((
+        Sprite::from_atlas_image(
+            props.clothing_chest_image.clone(),
+            TextureAtlas {
+                layout: props.chest_layout.clone(),
+                index: 0,
+            },
+        ),
+        Transform::from_xyz(110.0, 64.0, 1.5),
+        Chest {
+            kind: ChestKind::Clothing,
+            label: "Clothing Chest",
+            contents: vec![
+                ItemId::Clothing(ClothingItem::FrostfurParka),
+                ItemId::Clothing(ClothingItem::CrimsonBearcloak),
+                ItemId::Clothing(ClothingItem::FrostScarf),
+                ItemId::Clothing(ClothingItem::WolfpeltHood),
+                ItemId::Clothing(ClothingItem::ChainmailHauberk),
+                ItemId::Clothing(ClothingItem::RangerGreaves),
+                ItemId::Clothing(ClothingItem::IronshodBoots),
+            ],
+            opened: false,
+        },
+    ));
+
+    // Arena environmental props
+    commands.spawn((
+        Sprite::from_image(props.weapon_rack.clone()),
+        Transform::from_xyz(-168.0, 74.0, 1.4),
+    ));
+    commands.spawn((
+        Sprite::from_image(props.training_dummy.clone()),
+        Transform::from_xyz(-172.0, 6.0, 1.45),
+        Attackable,
+        TrainingDummy::default(),
+    ));
+    commands.spawn((
+        Sprite::from_image(props.outfit_stand.clone()),
+        Transform::from_xyz(168.0, 74.0, 1.4),
+    ));
+    commands.spawn((
+        Sprite::from_atlas_image(
+            props.crates_barrels.clone(),
+            TextureAtlas {
+                layout: props.two_col_layout.clone(),
+                index: 0,
+            },
+        ),
+        Transform::from_xyz(168.0, 14.0, 1.4),
+    ));
+
+    // Four flickering stone braziers framing the central courtyard
+    for (x, y) in [
+        (-190.0, 125.0),
+        (190.0, 125.0),
+        (-190.0, -125.0),
+        (190.0, -125.0),
+    ] {
+        commands.spawn((
+            Sprite::from_atlas_image(
+                props.brazier_image.clone(),
+                TextureAtlas {
+                    layout: props.brazier_layout.clone(),
+                    index: 0,
+                },
+            ),
+            Transform::from_xyz(x, y, 1.45),
+            AnimatedProp {
+                timer: Timer::from_seconds(0.14, TimerMode::Repeating),
+                frames: 3,
+            },
+        ));
+    }
+
+    // Perimeter glacial crystals & frost barrels
+    for (idx, (x, y)) in [
+        (-340.0, 95.0),
+        (340.0, 95.0),
+        (-340.0, -95.0),
+        (340.0, -95.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (image, frame) = if idx % 2 == 0 {
+            (props.ice_crystals.clone(), idx / 2 % 2)
+        } else {
+            (props.crates_barrels.clone(), 1)
+        };
+        commands.spawn((
+            Sprite::from_atlas_image(
+                image,
+                TextureAtlas {
+                    layout: props.two_col_layout.clone(),
+                    index: frame,
+                },
+            ),
+            Transform::from_xyz(x, y, 1.35),
+        ));
+    }
 
     let layout = enemy::wolf_layout(layouts);
     for (x, y) in [
@@ -70,19 +197,21 @@ mod tests {
     use super::enemy::{update_enemies, Enemy, ATTACK_RANGE};
     use super::*;
     use crate::{
-        player::{Attackable, Health, Player},
+        inventory::{interact_with_chests, Inventory},
+        player::{Health, Player},
         GameLevel,
     };
     use std::time::Duration;
 
     #[test]
-    fn arena_spawns_wolves_and_ground() {
+    fn arena_spawns_wolves_chests_props_and_ground() {
         let mut app = App::new();
         app.init_resource::<Assets<TextureAtlasLayout>>()
             .add_systems(
                 Startup,
                 |mut commands: Commands, mut layouts: ResMut<Assets<TextureAtlasLayout>>| {
-                    prepare_level(&mut commands, Handle::default(), &mut layouts);
+                    let props = PropAssets::placeholder(&mut layouts);
+                    prepare_level(&mut commands, Handle::default(), &mut layouts, &props);
                 },
             );
         app.update();
@@ -100,8 +229,76 @@ mod tests {
             assert_eq!(layout.textures[1].min, UVec2::new(1408, 1472));
             assert!(transform.translation.truncate().length() > ATTACK_RANGE);
         }
+
+        let mut chests = world.query::<(&Chest, &Sprite)>();
+        let chests: Vec<_> = chests.iter(world).collect();
+        assert_eq!(chests.len(), 2);
+        let weapons = chests
+            .iter()
+            .find(|(c, _)| c.kind == ChestKind::Weapons)
+            .unwrap();
+        assert!(!weapons.0.opened);
+        assert_eq!(weapons.1.texture_atlas.as_ref().unwrap().index, 0);
+        assert!(weapons
+            .0
+            .contents
+            .contains(&ItemId::Weapon(SwordVariant::Frostbrand)));
+        assert!(weapons
+            .0
+            .contents
+            .contains(&ItemId::Weapon(SwordVariant::EmberClaymore)));
+
+        let clothing = chests
+            .iter()
+            .find(|(c, _)| c.kind == ChestKind::Clothing)
+            .unwrap();
+        assert!(!clothing.0.opened);
+        assert_eq!(clothing.1.texture_atlas.as_ref().unwrap().index, 0);
+        assert!(clothing.0.contents.len() >= 5);
+
+        let mut dummies = world.query::<&TrainingDummy>();
+        assert_eq!(dummies.iter(world).count(), 1);
+        let mut braziers = world.query::<&AnimatedProp>();
+        assert_eq!(braziers.iter(world).count(), 4);
         let mut maps = world.query::<&bevy_ecs_tilemap::prelude::TileStorage>();
         assert_eq!(maps.iter(world).count(), 2);
+    }
+
+    #[test]
+    fn clothing_chest_transfers_items_and_auto_equips_empty_slots() {
+        let mut app = App::new();
+        app.init_resource::<Assets<TextureAtlasLayout>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(
+                Startup,
+                |mut commands: Commands, mut layouts: ResMut<Assets<TextureAtlasLayout>>| {
+                    let props = PropAssets::placeholder(&mut layouts);
+                    prepare_level(&mut commands, Handle::default(), &mut layouts, &props);
+                },
+            )
+            .add_systems(Update, interact_with_chests);
+        let player = app
+            .world_mut()
+            .spawn((
+                Player::new(&GameLevel::Test),
+                Inventory::starter(&GameLevel::Test),
+                Transform::from_xyz(110.0, 20.0, 2.0),
+            ))
+            .id();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyE);
+        app.update();
+
+        let inv = app.world().get::<Inventory>(player).unwrap();
+        assert!(inv.equipped_clothing.coat.is_some());
+        assert!(inv.equipped_clothing.headgear.is_some());
+        assert!(inv
+            .items
+            .contains(&ItemId::Clothing(ClothingItem::CrimsonBearcloak)));
+        assert!(inv
+            .items
+            .contains(&ItemId::Clothing(ClothingItem::WolfpeltHood)));
     }
 
     #[test]
@@ -179,6 +376,40 @@ mod tests {
                 .count(),
             9
         );
+    }
+
+    #[test]
+    fn armor_reduces_enemy_damage_and_triggers_hurt_action() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .add_systems(Update, update_enemies);
+        let player = app
+            .world_mut()
+            .spawn((
+                Player::new(&GameLevel::Ron("levels/intro.ron".into())),
+                Inventory::starter(&GameLevel::Ron("levels/intro.ron".into())),
+                Transform::default(),
+            ))
+            .id();
+        app.world_mut().spawn((
+            Enemy::default(),
+            Transform::from_xyz(ATTACK_RANGE, 0.0, 1.9),
+            Sprite::from_atlas_image(Handle::default(), TextureAtlas::default()),
+        ));
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs(1));
+        app.update();
+
+        // World starter armor = 4.5 -> wolf bite (10.0) deals 5.5
+        assert_eq!(
+            app.world().get::<Player>(player).unwrap().health,
+            Health::Finite(94.5)
+        );
+        assert!(matches!(
+            app.world().get::<Player>(player).unwrap().action,
+            Some(crate::player::PlayerAction::Hurt(_))
+        ));
     }
 
     #[test]

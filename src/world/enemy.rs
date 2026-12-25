@@ -1,6 +1,9 @@
 use bevy::prelude::*;
 
-use crate::player::{spawn_hit_effect, Attackable, Health, Player};
+use crate::{
+    inventory::Inventory,
+    player::{spawn_hit_effect, Attackable, Health, Player},
+};
 
 const ENEMY_SPEED: f32 = 95.0;
 pub(super) const ATTACK_RANGE: f32 = 56.0;
@@ -50,10 +53,10 @@ pub(super) fn spawn_wolf(
 pub(super) fn update_enemies(
     mut commands: Commands,
     time: Res<Time>,
-    mut player: Query<(&mut Player, &Transform), Without<Enemy>>,
+    mut player: Query<(&mut Player, &Transform, Option<&Inventory>), Without<Enemy>>,
     mut enemies: Query<(&mut Enemy, &mut Transform, &mut Sprite), Without<Player>>,
 ) {
-    let Ok((mut player, player_transform)) = player.single_mut() else {
+    let Ok((mut player, player_transform, inventory)) = player.single_mut() else {
         return;
     };
 
@@ -69,8 +72,11 @@ pub(super) fn update_enemies(
             enemy.attack_timer.tick(time.delta());
             if enemy.attack_timer.just_finished() {
                 let takes_damage = matches!(&player.health, Health::Finite(_));
-                player.health.damage(ATTACK_DAMAGE);
+                let armor = inventory.map_or(0.0, Inventory::total_armor);
+                let effective_damage = (ATTACK_DAMAGE - armor).max(1.0);
+                player.health.damage(effective_damage);
                 if takes_damage {
+                    player.trigger_hurt();
                     spawn_hit_effect(
                         &mut commands,
                         player_transform.translation.truncate(),

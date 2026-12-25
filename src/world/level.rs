@@ -163,6 +163,17 @@ pub(super) struct LevelEntity {
 pub(super) enum EntityKind {
     PlayerSpawn,
     Wolf,
+    CampsiteChest,
+    WeaponsChest,
+    ClothingChest,
+    WeaponRack,
+    OutfitStand,
+    TrainingDummy,
+    Brazier,
+    Crate,
+    Barrel,
+    IceCrystal,
+    IceCrystalAlt,
 }
 
 #[derive(Default, TypePath)]
@@ -199,7 +210,11 @@ mod tests {
         assert_eq!(definition.title, "The Frozen Crossing");
         assert_eq!(definition.size, [36, 26]);
         assert_eq!(definition.layers.len(), 5);
-        assert_eq!(definition.entities.len(), 3);
+        assert_eq!(definition.entities.len(), 14);
+        assert!(definition
+            .entities
+            .iter()
+            .any(|entity| matches!(entity.kind, EntityKind::CampsiteChest)));
         assert_eq!(definition.metadata["region"], "Frostland");
     }
 
