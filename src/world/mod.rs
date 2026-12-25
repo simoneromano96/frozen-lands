@@ -609,7 +609,7 @@ fn setup_loaded_world(
         && definition.title == "Hearthstead Crossing"
     {
         // Glowing facade windows of the new longhouse (world coords over the painted art)
-        for (wx, wy) in [(-1510.0, 418.0), (-1238.0, 379.0), (-966.0, 418.0), (-598.0, 514.0)] {
+        for (wx, wy) in [(-230.0, 418.0), (42.0, 379.0), (314.0, 418.0), (682.0, 514.0)] {
             commands.spawn((
                 Transform::from_xyz(wx, wy, 1.0),
                 WarmLightSource {
@@ -1126,7 +1126,7 @@ mod tests {
         let mut bg_q = world.query::<&PaintedSceneBackground>();
         assert_eq!(bg_q.iter(world).count(), 1);
         let walkability = world.resource::<LevelWalkability>().clone();
-        assert_eq!(walkability.world_bounds(), Vec2::new(3840.0, 2880.0));
+        assert_eq!(walkability.world_bounds(), Vec2::new(5120.0, 2880.0));
 
         // Player, wolves, NPCs, chests, and portal must all sit on walkable mask pixels
         let p_pos = world.get::<Transform>(player).unwrap().translation.truncate();
@@ -1134,7 +1134,7 @@ mod tests {
 
         let mut wolves = world.query::<(&enemy::Enemy, &Transform)>();
         let wolf_positions: Vec<_> = wolves.iter(world).map(|(_, t)| t.translation.truncate()).collect();
-        assert_eq!(wolf_positions.len(), 8);
+        assert_eq!(wolf_positions.len(), 10);
         for wp in wolf_positions {
             assert!(walkability.is_footprint_walkable(wp), "wolf spawn blocked: {wp}");
         }
@@ -1149,8 +1149,8 @@ mod tests {
         let mut portals = world.query::<(&LevelPortal, &Transform)>();
         let portal_pos = portals.single(world).unwrap().1.translation.truncate();
         assert!(walkability.is_footprint_walkable(portal_pos), "portal blocked: {portal_pos}");
-        // River water mid-stream (generated-art coords 600,500) must be blocked
-        let river_world = Vec2::new(0.0, -167.0);
+        // River water mid-stream (generated-art coords 1000,500 on the expanded canvas) must be blocked
+        let river_world = Vec2::new(1280.0, -167.0);
         assert!(!walkability.is_world_walkable(river_world), "river should be blocked");
         assert_eq!(world.resource::<QuestJournal>().order.len(), 2);
 
