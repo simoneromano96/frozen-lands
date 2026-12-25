@@ -274,7 +274,7 @@ mod tests {
             .iter()
             .find(|(c, _)| c.kind == ChestKind::Weapons)
             .unwrap();
-        assert_eq!(weapons.0.contents.len(), 6);
+        assert_eq!(weapons.0.contents.len(), 7);
         let clothing = chests
             .iter()
             .find(|(c, _)| c.kind == ChestKind::Clothing)
@@ -408,12 +408,26 @@ mod tests {
     fn attacked_wolf_is_removed_before_it_can_hit_player() {
         let mut app = App::new();
         app.init_resource::<Time>()
-            .init_resource::<ButtonInput<KeyCode>>()
-            .add_systems(Update, (crate::player::attack, update_enemies).chain());
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<crate::player::CursorWorldPos>()
+            .init_resource::<crate::player::HoveredEnemy>()
+            .add_systems(
+                Update,
+                (
+                    crate::player::update_cursor_world_pos,
+                    crate::player::attack,
+                    update_enemies,
+                )
+                    .chain(),
+            );
+        let mut inv = Inventory::starter(&GameLevel::Test);
+        inv.loot_items(&[ItemId::Hand(HandItem::EmberClaymore)]);
         let player = app
             .world_mut()
             .spawn((
                 Player::new(&GameLevel::Ron("levels/intro.ron".into())),
+                inv,
+                crate::player::CombatState::default(),
                 Transform::default(),
             ))
             .id();
@@ -426,15 +440,82 @@ mod tests {
                 Sprite::default(),
             ))
             .id();
+        // Point cursor directly on wolf and Left Click with Ember Claymore (52 DMG > 50 HP wolf!)
         app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Space);
+            .resource_mut::<crate::player::CursorWorldPos>()
+            .0 = Some(Vec2::new(0.0, -40.0));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
         app.world_mut()
             .resource_mut::<Time>()
             .advance_by(Duration::from_secs(1));
         app.update();
 
         assert!(app.world().get_entity(wolf).is_err());
+        assert_eq!(
+            app.world().get::<Player>(player).unwrap().health,
+            Health::Finite(100.0)
+        );
+    }
+
+    #[test]
+    fn right_click_parry_negates_damage_and_staggers_wolf() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<crate::player::CursorWorldPos>()
+            .add_systems(
+                Update,
+                (crate::player::handle_parry_and_bow, update_enemies).chain(),
+            );
+        let player = app
+            .world_mut()
+            .spawn((
+                Player::new(&GameLevel::Ron("levels/intro.ron".into())),
+                crate::player::CombatState::default(),
+                Transform::default(),
+            ))
+            .id();
+        let wolf = app
+            .world_mut()
+            .spawn((
+                Enemy::default(),
+                Transform::from_xyz(ATTACK_RANGE, 0.0, 1.9),
+                Sprite::from_atlas_image(Handle::default(), TextureAtlas::default()),
+            ))
+            .id();
+
+        // Advance wolf windup close to attack
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(650));
+        app.update();
+
+        // Raise Right-Click parry right before wolf swings
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(150));
+        app.update();
+
+        // Wolf swung into parry: zero damage, wolf staggered!
+        assert_eq!(
+            app.world().get::<Player>(player).unwrap().health,
+            Health::Finite(100.0)
+        );
+        assert!(app.world().get::<Enemy>(wolf).unwrap().is_staggered());
+
+        // While staggered, another tick causes zero damage
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .reset_all();
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(800));
+        app.update();
         assert_eq!(
             app.world().get::<Player>(player).unwrap().health,
             Health::Finite(100.0)

@@ -4,6 +4,8 @@ mod test_level;
 mod tilemap;
 mod tileset;
 
+pub(crate) use enemy::Enemy;
+
 use std::collections::HashMap;
 
 use bevy::asset::LoadState;
@@ -388,6 +390,7 @@ fn setup_loaded_world(
                             label: "Campsite Chest".into(),
                             contents: vec![
                                 ItemId::Hand(HandItem::VikingBeardedAxe),
+                                ItemId::Hand(HandItem::NordicHuntingBow),
                                 ItemId::Clothing(ClothingItem::WoolBaseShirt),
                                 ItemId::Clothing(ClothingItem::RangerGreaves),
                             ],

@@ -69,16 +69,18 @@ pub enum HandItem {
     Frostbrand,
     VikingBeardedAxe,
     EmberClaymore,
+    NordicHuntingBow,
     NordicOakShield,
     ValkyrieIronShield,
     FrostLantern,
 }
 
 impl HandItem {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Frostbrand,
         Self::VikingBeardedAxe,
         Self::EmberClaymore,
+        Self::NordicHuntingBow,
         Self::NordicOakShield,
         Self::ValkyrieIronShield,
         Self::FrostLantern,
@@ -87,11 +89,15 @@ impl HandItem {
     pub const fn handedness(self) -> Handedness {
         match self {
             Self::Frostbrand | Self::VikingBeardedAxe => Handedness::MainHand,
-            Self::EmberClaymore => Handedness::TwoHanded,
+            Self::EmberClaymore | Self::NordicHuntingBow => Handedness::TwoHanded,
             Self::NordicOakShield | Self::ValkyrieIronShield | Self::FrostLantern => {
                 Handedness::OffHand
             }
         }
+    }
+
+    pub const fn is_bow(self) -> bool {
+        matches!(self, Self::NordicHuntingBow)
     }
 
     pub const fn is_weapon(self) -> bool {
@@ -106,6 +112,7 @@ impl HandItem {
             Self::Frostbrand => "Frostbrand Longsword",
             Self::VikingBeardedAxe => "Viking Bearded Axe",
             Self::EmberClaymore => "Hearthfire Claymore",
+            Self::NordicHuntingBow => "Nordic Hunting Bow",
             Self::NordicOakShield => "Nordic Oak Shield",
             Self::ValkyrieIronShield => "Valkyrie Iron Shield",
             Self::FrostLantern => "Azurine Hearth Lantern",
@@ -117,6 +124,7 @@ impl HandItem {
             Self::Frostbrand => "Frostbrand",
             Self::VikingBeardedAxe => "Bearded Axe",
             Self::EmberClaymore => "Claymore (2H)",
+            Self::NordicHuntingBow => "Hunting Bow (2H)",
             Self::NordicOakShield => "Oak Shield",
             Self::ValkyrieIronShield => "Valkyrie Shield",
             Self::FrostLantern => "Frost Lantern",
@@ -133,6 +141,9 @@ impl HandItem {
             }
             Self::EmberClaymore => {
                 "Massive two-handed rune claymore with a broad ember cleave and warm core."
+            }
+            Self::NordicHuntingBow => {
+                "Recurve yew bow built for frostland hunts. Hold [Right Click] to draw, release or [Left Click] to loose an arrow."
             }
             Self::NordicOakShield => {
                 "Painted pine-plank round shield bound in iron for sturdy defense."
@@ -151,6 +162,7 @@ impl HandItem {
             Self::Frostbrand => "items/sword_frostbrand.png",
             Self::VikingBeardedAxe => "items/axe_bearded.png",
             Self::EmberClaymore => "items/sword_ember_claymore.png",
+            Self::NordicHuntingBow => "items/bow_nordic.png",
             Self::NordicOakShield => "items/shield_nordic_oak.png",
             Self::ValkyrieIronShield => "items/shield_valkyrie_iron.png",
             Self::FrostLantern => "items/offhand_frost_lantern.png",
@@ -189,13 +201,26 @@ impl HandItem {
                 damage: 52.0,
                 spark_color: Color::srgba(1.0, 0.62, 0.22, 1.0),
             }),
+            Self::NordicHuntingBow => Some(WeaponStats {
+                range: 360.0,
+                close_range: 64.0,
+                cone_dot: 0.75,
+                swing_duration: 0.20,
+                swing_arc: 0.4,
+                sprite_size: 48.0,
+                damage: 42.0,
+                spark_color: Color::srgba(0.76, 0.92, 1.0, 1.0),
+            }),
             Self::NordicOakShield | Self::ValkyrieIronShield | Self::FrostLantern => None,
         }
     }
 
     pub const fn armor(self) -> f64 {
         match self {
-            Self::Frostbrand | Self::VikingBeardedAxe | Self::EmberClaymore => 0.0,
+            Self::Frostbrand
+            | Self::VikingBeardedAxe
+            | Self::EmberClaymore
+            | Self::NordicHuntingBow => 0.0,
             Self::NordicOakShield => 3.5,
             Self::ValkyrieIronShield => 5.0,
             Self::FrostLantern => 0.5,
@@ -207,7 +232,7 @@ impl HandItem {
             Self::EmberClaymore => 6,
             Self::NordicOakShield | Self::ValkyrieIronShield => 2,
             Self::FrostLantern => 18,
-            Self::Frostbrand | Self::VikingBeardedAxe => 0,
+            Self::Frostbrand | Self::VikingBeardedAxe | Self::NordicHuntingBow => 0,
         }
     }
 
@@ -1107,6 +1132,15 @@ pub(crate) fn inventory_input(
         }
     }
 
+    if !inventory.items.is_empty() && ui_state.selected_index >= inventory.items.len() {
+        ui_state.selected_index = inventory.items.len() - 1;
+    }
+
+    // Only allow digit quick-equip while the inventory modal is open so 1–0 trigger abilities during gameplay!
+    if !ui_state.open || inventory.items.is_empty() {
+        return;
+    }
+
     let digit_keys = [
         KeyCode::Digit1,
         KeyCode::Digit2,
@@ -1132,14 +1166,6 @@ pub(crate) fn inventory_input(
                 ui_state.show_notification(format!("{verb} {}", item.name()));
             }
         }
-    }
-
-    if !inventory.items.is_empty() && ui_state.selected_index >= inventory.items.len() {
-        ui_state.selected_index = inventory.items.len() - 1;
-    }
-
-    if !ui_state.open || inventory.items.is_empty() {
-        return;
     }
 
     let len = inventory.items.len();

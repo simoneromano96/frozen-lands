@@ -192,7 +192,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
         TextColor(Color::srgb(1.0, 0.94, 0.76)),
         Node {
             position_type: PositionType::Absolute,
-            bottom: px(20),
+            bottom: px(98),
             left: percent(18),
             right: percent(18),
             padding: UiRect::axes(px(14), px(8)),
@@ -579,7 +579,7 @@ pub(super) fn update_hud_and_prompt(
             .map_or("Empty", |o| o.short_name())
     };
     let hud_label = format!(
-        "Main: {main_name}  |  Off: {off_name}\nArmor: {:.1}  Warmth: {}  Bag: {}\n[E] Interact  [I/Tab] Inventory  [Q] Swap Weapon",
+        "Main: {main_name}  |  Off: {off_name}\nArmor: {:.1}  Warmth: {}  Bag: {}\n[LMB] Attack (Point)  [RMB] Parry / Bow  [1-0] Abilities\n[E] Interact  [I/Tab] Inventory  [Q] Swap Weapon",
         inventory.total_armor(),
         inventory.total_warmth(),
         inventory.items.len()

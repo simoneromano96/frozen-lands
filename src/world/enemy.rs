@@ -1,8 +1,8 @@
 use bevy::prelude::*;
 
 use crate::{
-    inventory::Inventory,
-    player::{spawn_hit_effect, Attackable, Health, Player},
+    inventory::{Inventory, InventoryUiState},
+    player::{spawn_hit_effect, Attackable, CombatState, Health, Player},
     quest::ActiveDialog,
 };
 
@@ -12,11 +12,19 @@ const ENEMY_SPEED: f32 = 95.0;
 pub(super) const ATTACK_RANGE: f32 = 56.0;
 const ATTACK_DAMAGE: f64 = 10.0;
 pub(super) const WOLF_TEXTURE_PATH: &str = "enemies/frost_wolf.png";
+pub(crate) const WOLF_MAX_HP: f64 = 50.0;
+pub(crate) const PARRY_STAGGER_SECS: f32 = 1.35;
 
 #[derive(Component)]
-pub(super) struct Enemy {
+pub(crate) struct Enemy {
     attack_timer: Timer,
     animation_timer: Timer,
+    pub hp: f64,
+    #[allow(dead_code)]
+    pub max_hp: f64,
+    pub stagger_timer: Option<Timer>,
+    pub chill_timer: Option<Timer>,
+    pub hit_flash: Option<Timer>,
 }
 
 impl Default for Enemy {
@@ -24,7 +32,22 @@ impl Default for Enemy {
         Self {
             attack_timer: Timer::from_seconds(0.75, TimerMode::Repeating),
             animation_timer: Timer::from_seconds(0.15, TimerMode::Repeating),
+            hp: WOLF_MAX_HP,
+            max_hp: WOLF_MAX_HP,
+            stagger_timer: None,
+            chill_timer: None,
+            hit_flash: None,
         }
+    }
+}
+
+impl Enemy {
+    pub(crate) fn is_staggered(&self) -> bool {
+        self.stagger_timer.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
+    pub(crate) fn is_chilled(&self) -> bool {
+        self.chill_timer.as_ref().is_some_and(|t| !t.is_finished())
     }
 }
 
@@ -61,38 +84,101 @@ pub(super) fn update_enemies(
     mut commands: Commands,
     time: Res<Time>,
     dialog: Option<Res<ActiveDialog>>,
-    mut player: Query<(&mut Player, &Transform, Option<&Inventory>), Without<Enemy>>,
+    mut ui_state: Option<ResMut<InventoryUiState>>,
+    mut player: Query<
+        (&mut Player, &Transform, Option<&Inventory>, Option<&mut CombatState>),
+        Without<Enemy>,
+    >,
     mut enemies: Query<(&mut Enemy, &mut Transform, &mut Sprite), Without<Player>>,
 ) {
     if dialog.is_some() {
         return;
     }
-    let Ok((mut player, player_transform, inventory)) = player.single_mut() else {
+    let Ok((mut player, player_transform, inventory, mut combat_opt)) = player.single_mut() else {
         return;
     };
 
     for (mut enemy, mut transform, mut sprite) in &mut enemies {
+        // Tick status effect timers
+        if let Some(ref mut t) = enemy.hit_flash {
+            if t.tick(time.delta()).just_finished() {
+                enemy.hit_flash = None;
+            }
+        }
+        if let Some(ref mut t) = enemy.stagger_timer {
+            if t.tick(time.delta()).just_finished() {
+                enemy.stagger_timer = None;
+            }
+        }
+        if let Some(ref mut t) = enemy.chill_timer {
+            if t.tick(time.delta()).just_finished() {
+                enemy.chill_timer = None;
+            }
+        }
+
+        // Visual feedback tint
+        sprite.color = if enemy.hit_flash.is_some() {
+            Color::srgb(1.0, 0.45, 0.42)
+        } else if enemy.is_staggered() {
+            Color::srgb(1.0, 0.88, 0.42)
+        } else if enemy.is_chilled() {
+            Color::srgb(0.60, 0.88, 1.0)
+        } else {
+            Color::WHITE
+        };
+
+        // Staggered wolves cannot chase or attack
+        if enemy.is_staggered() {
+            continue;
+        }
+
         let offset = player_transform.translation.truncate() - transform.translation.truncate();
         let distance = offset.length();
         enemy.animation_timer.tick(time.delta());
 
+        let speed_mul = if enemy.is_chilled() { 0.5 } else { 1.0 };
         if distance > ATTACK_RANGE {
-            let step = (ENEMY_SPEED * time.delta_secs()).min(distance - ATTACK_RANGE);
+            let step = (ENEMY_SPEED * speed_mul * time.delta_secs()).min(distance - ATTACK_RANGE);
             transform.translation += (offset / distance * step).extend(0.0);
         } else {
             enemy.attack_timer.tick(time.delta());
             if enemy.attack_timer.just_finished() {
-                let takes_damage = matches!(&player.health, Health::Finite(_));
-                let armor = inventory.map_or(0.0, Inventory::total_armor);
-                let effective_damage = (ATTACK_DAMAGE - armor).max(1.0);
-                player.health.damage(effective_damage);
-                if takes_damage {
-                    player.trigger_hurt();
+                let parried = combat_opt
+                    .as_mut()
+                    .is_some_and(|combat| combat.is_parrying());
+                if parried {
+                    if let Some(combat) = combat_opt.as_mut() {
+                        combat.parry_timer = None;
+                        // Reward clean timing with immediate recovery!
+                        let dur = combat.parry_cooldown.duration();
+                        combat.parry_cooldown.set_elapsed(dur);
+                    }
+                    enemy.stagger_timer =
+                        Some(Timer::from_seconds(PARRY_STAGGER_SECS, TimerMode::Once));
+                    let mid = (player_transform.translation.truncate()
+                        + transform.translation.truncate())
+                        * 0.5;
                     spawn_hit_effect(
                         &mut commands,
-                        player_transform.translation.truncate(),
-                        Color::srgba(1.0, 0.32, 0.26, 1.0),
+                        mid,
+                        Color::srgba(1.0, 0.90, 0.42, 1.0),
                     );
+                    if let Some(ui) = ui_state.as_mut() {
+                        ui.show_notification("Parried! Enemy staggered!");
+                    }
+                } else {
+                    let takes_damage = matches!(&player.health, Health::Finite(_));
+                    let armor = inventory.map_or(0.0, Inventory::total_armor);
+                    let effective_damage = (ATTACK_DAMAGE - armor).max(1.0);
+                    player.health.damage(effective_damage);
+                    if takes_damage {
+                        player.trigger_hurt();
+                        spawn_hit_effect(
+                            &mut commands,
+                            player_transform.translation.truncate(),
+                            Color::srgba(1.0, 0.32, 0.26, 1.0),
+                        );
+                    }
                 }
             }
         }

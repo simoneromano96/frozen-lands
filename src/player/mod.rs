@@ -9,7 +9,14 @@ use bevy::prelude::*;
 use crate::inventory::{ClothingItem, ClothingSlot, HandItem, Inventory};
 use crate::GameLevel;
 
-pub(crate) use attack::{attack, spawn_hit_effect, Attackable, TrainingDummy};
+pub(crate) use attack::{
+    apply_damage_to_target, attack, direction_from_vec, handle_parry_and_bow, spawn_hit_effect,
+    spawn_projectile, update_cursor_world_pos, update_projectiles, update_target_reticle,
+    vec_from_direction, Attackable, CombatState, CursorWorldPos, HoveredEnemy, ProjectileKind,
+    TrainingDummy,
+};
+#[cfg(test)]
+pub(crate) use attack::PlayerProjectile;
 pub(crate) use movement::move_player;
 
 pub const HERO_NAME: &str = "Cassian";
@@ -33,6 +40,12 @@ impl Health {
     pub(crate) fn heal_full(&mut self) {
         if let Self::Finite(health) = self {
             *health = 100.0;
+        }
+    }
+
+    pub(crate) fn heal(&mut self, amount: f64) {
+        if let Self::Finite(health) = self {
+            *health = (*health + amount).min(100.0);
         }
     }
 }
@@ -312,6 +325,7 @@ fn setup(
         frostbrand: asset_server.load(HandItem::Frostbrand.icon_path()),
         viking_bearded_axe: asset_server.load(HandItem::VikingBeardedAxe.icon_path()),
         ember_claymore: asset_server.load(HandItem::EmberClaymore.icon_path()),
+        nordic_hunting_bow: asset_server.load(HandItem::NordicHuntingBow.icon_path()),
     });
 
     let mut clothing_sheets = HashMap::new();
@@ -344,6 +358,7 @@ fn setup(
             },
             Transform::from_xyz(0.0, 0.0, 2.0),
             player,
+            CombatState::default(),
             inventory.clone(),
             AnimationTimer(Timer::from_seconds(
                 HeroClip::Idle.frame_duration_secs(),
@@ -407,13 +422,19 @@ pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup)
+        app.init_resource::<CursorWorldPos>()
+            .init_resource::<HoveredEnemy>()
+            .add_systems(Startup, (setup, attack::setup_combat_visuals))
             .add_systems(
                 Update,
                 (
                     move_player,
+                    update_cursor_world_pos,
+                    handle_parry_and_bow,
                     attack,
+                    update_projectiles,
                     follow_player,
+                    update_target_reticle,
                     player_animations,
                     sync_clothing_layers,
                 )

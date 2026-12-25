@@ -205,7 +205,7 @@
                 (speaker: "Scout Freya", text: "Help me drive off two of them and I'll share the finest greatsword and bearcloak in our stores."),
             ],
             progress_dialog: [
-                (speaker: "Scout Freya", text: "Cross the timber bridge eastward and defeat the two frost wolves with [Space]."),
+                (speaker: "Scout Freya", text: "Cross the timber bridge eastward, point your cursor at the frost wolves, and defeat them with [Left Click] (or parry with [Right Click])."),
             ],
             complete_dialog: [
                 (speaker: "Scout Freya", text: "Well fought, Cassian! The crossing is safe again — at least for tonight."),
