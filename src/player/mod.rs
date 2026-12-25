@@ -1,10 +1,20 @@
 mod attack;
 mod movement;
 
-use crate::GameLevel;
-pub(crate) use attack::{attack, spawn_hit_effect, Attackable};
+use std::collections::HashMap;
+use std::time::Duration;
+
 use bevy::prelude::*;
+
+use crate::inventory::{ClothingItem, ClothingSlot, Inventory, SwordVariant};
+use crate::GameLevel;
+
+pub(crate) use attack::{attack, spawn_hit_effect, Attackable, TrainingDummy};
 pub(crate) use movement::move_player;
+
+pub const HERO_ATLAS_COLUMNS: u32 = 18;
+pub const HERO_ATLAS_ROWS: u32 = 4;
+pub const HERO_FRAME_SIZE: u32 = 48;
 
 #[derive(Debug, PartialEq)]
 pub enum Health {
@@ -23,19 +33,71 @@ impl Health {
 #[derive(Component, Debug)]
 pub struct Name(String);
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
     Idle,
     Walking,
     Running,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
     Down,
     Left,
     Right,
     Up,
+}
+
+impl Direction {
+    const fn atlas_row(self) -> usize {
+        match self {
+            Self::Down => 0,
+            Self::Left => 1,
+            Self::Right => 2,
+            Self::Up => 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum PlayerAction {
+    Attack(Timer),
+    Interact(Timer),
+    Hurt(Timer),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeroClip {
+    Idle,
+    Walk,
+    Run,
+    Attack,
+    Interact,
+    Hurt,
+}
+
+impl HeroClip {
+    pub const fn frame_range(self) -> (usize, usize) {
+        match self {
+            Self::Idle => (0, 4),
+            Self::Walk => (4, 4),
+            Self::Run => (8, 4),
+            Self::Attack => (12, 3),
+            Self::Interact => (15, 2),
+            Self::Hurt => (17, 1),
+        }
+    }
+
+    const fn frame_duration_secs(self) -> f32 {
+        match self {
+            Self::Idle => 0.22,
+            Self::Walk => 0.11,
+            Self::Run => 0.07,
+            Self::Attack => 0.08,
+            Self::Interact => 0.18,
+            Self::Hurt => 0.22,
+        }
+    }
 }
 
 #[derive(Component, Debug)]
@@ -44,6 +106,7 @@ pub struct Player {
     pub name: Name,
     pub status: PlayerStatus,
     pub direction: Direction,
+    pub action: Option<PlayerAction>,
 }
 
 impl Player {
@@ -56,12 +119,60 @@ impl Player {
             name: Name(String::from("Default name")),
             status: PlayerStatus::Idle,
             direction: Direction::Down,
+            action: None,
+        }
+    }
+
+    pub fn trigger_attack_duration(&mut self, secs: f32) {
+        self.action = Some(PlayerAction::Attack(Timer::from_seconds(
+            secs.max(0.12),
+            TimerMode::Once,
+        )));
+    }
+
+    #[allow(dead_code)]
+    pub fn trigger_attack(&mut self) {
+        self.trigger_attack_duration(0.24);
+    }
+
+    pub fn trigger_interact(&mut self) {
+        self.action = Some(PlayerAction::Interact(Timer::from_seconds(
+            0.36,
+            TimerMode::Once,
+        )));
+    }
+
+    pub fn trigger_hurt(&mut self) {
+        self.action = Some(PlayerAction::Hurt(Timer::from_seconds(
+            0.22,
+            TimerMode::Once,
+        )));
+    }
+
+    pub fn active_clip(&self) -> HeroClip {
+        match &self.action {
+            Some(PlayerAction::Attack(_)) => HeroClip::Attack,
+            Some(PlayerAction::Interact(_)) => HeroClip::Interact,
+            Some(PlayerAction::Hurt(_)) => HeroClip::Hurt,
+            None => match self.status {
+                PlayerStatus::Idle => HeroClip::Idle,
+                PlayerStatus::Walking => HeroClip::Walk,
+                PlayerStatus::Running => HeroClip::Run,
+            },
         }
     }
 }
 
 #[derive(Component)]
 struct AnimationTimer(Timer);
+
+#[derive(Component, Clone, Copy, Debug)]
+pub struct ClothingLayerSprite(pub ClothingSlot);
+
+#[derive(Resource)]
+pub struct HeroClothingAssets {
+    pub sheets: HashMap<ClothingItem, Handle<Image>>,
+}
 
 #[derive(Component)]
 struct HealthUi;
@@ -80,28 +191,101 @@ fn update_health_ui(player: Query<&Player>, mut labels: Query<&mut Text, With<He
     }
 }
 
-fn player_animations(
+pub(crate) fn player_animations(
     time: Res<Time>,
-    mut query: Query<(&Player, &mut AnimationTimer, &mut Sprite)>,
+    mut query: Query<(&mut Player, &mut AnimationTimer, &mut Sprite)>,
 ) {
-    for (player, mut timer, mut sprite) in &mut query {
+    let cols = HERO_ATLAS_COLUMNS as usize;
+    for (mut player, mut timer, mut sprite) in &mut query {
+        let Some(atlas) = &mut sprite.texture_atlas else {
+            continue;
+        };
+        let row_base = player.direction.atlas_row() * cols;
+
+        if let Some(action) = &mut player.action {
+            let (clip, finished, fraction) = match action {
+                PlayerAction::Attack(t) => {
+                    let done = t.tick(time.delta()).just_finished();
+                    (HeroClip::Attack, done, t.fraction())
+                }
+                PlayerAction::Interact(t) => {
+                    let done = t.tick(time.delta()).just_finished();
+                    (HeroClip::Interact, done, t.fraction())
+                }
+                PlayerAction::Hurt(t) => {
+                    let done = t.tick(time.delta()).just_finished();
+                    (HeroClip::Hurt, done, t.fraction())
+                }
+            };
+            let (start, len) = clip.frame_range();
+            let offset = ((fraction * len as f32) as usize).min(len - 1);
+            atlas.index = row_base + start + offset;
+            if finished {
+                player.action = None;
+                let (loco_start, _) = player.active_clip().frame_range();
+                atlas.index = row_base + loco_start;
+                timer.0.reset();
+            }
+            continue;
+        }
+
+        let clip = player.active_clip();
+        let (start, len) = clip.frame_range();
+        let desired_duration = Duration::from_secs_f32(clip.frame_duration_secs());
+        if timer.0.duration() != desired_duration {
+            timer.0.set_duration(desired_duration);
+        }
+
+        let slice_start = row_base + start;
+        let slice_end = slice_start + len;
+        if atlas.index < slice_start || atlas.index >= slice_end {
+            atlas.index = slice_start;
+            timer.0.reset();
+            continue;
+        }
+
         timer.0.tick(time.delta());
         if timer.0.just_finished() {
-            let Some(atlas) = &mut sprite.texture_atlas else {
-                continue;
-            };
-            let row = match player.direction {
-                Direction::Down => 0,
-                Direction::Left => 3,
-                Direction::Right => 6,
-                Direction::Up => 9,
-            };
-            atlas.index = row
-                + if player.status == PlayerStatus::Idle {
-                    1
-                } else {
-                    (atlas.index + 1) % 3
-                };
+            let next_offset = (atlas.index - slice_start + 1) % len;
+            atlas.index = slice_start + next_offset;
+        }
+    }
+}
+
+pub(crate) fn sync_clothing_layers(
+    clothing_assets: Option<Res<HeroClothingAssets>>,
+    players: Query<(&Sprite, &Inventory), (With<Player>, Without<ClothingLayerSprite>)>,
+    mut layers: Query<
+        (&ClothingLayerSprite, &mut Sprite, &mut Visibility),
+        Without<Player>,
+    >,
+) {
+    let Ok((player_sprite, inventory)) = players.single() else {
+        return;
+    };
+    let frame_index = player_sprite
+        .texture_atlas
+        .as_ref()
+        .map_or(0, |atlas| atlas.index);
+
+    for (layer, mut sprite, mut visibility) in &mut layers {
+        if let Some(atlas) = &mut sprite.texture_atlas {
+            atlas.index = frame_index;
+        }
+        match inventory.equipped_clothing.get(layer.0) {
+            Some(item) => {
+                *visibility = Visibility::Inherited;
+                if let Some(assets) = &clothing_assets {
+                    if let Some(handle) = assets.sheets.get(&item) {
+                        if sprite.image != *handle {
+                            sprite.image = handle.clone();
+                        }
+                    }
+                }
+            }
+            None => {
+                *visibility = Visibility::Hidden;
+            }
         }
     }
 }
@@ -123,24 +307,73 @@ fn setup(
     level: Res<GameLevel>,
 ) {
     let texture_handle = asset_server.load("player/spritesheet.png");
-    commands.insert_resource(attack::AttackAssets(asset_server.load("player/sword.png")));
-    let texture_atlas = TextureAtlasLayout::from_grid(UVec2::splat(48), 3, 4, None, None);
+    commands.insert_resource(attack::AttackAssets {
+        frostbrand: asset_server.load(SwordVariant::Frostbrand.asset_path()),
+        ember_claymore: asset_server.load(SwordVariant::EmberClaymore.asset_path()),
+    });
+
+    let mut sheets = HashMap::new();
+    for item in ClothingItem::ALL {
+        sheets.insert(item, asset_server.load(item.sheet_path()));
+    }
+
+    let texture_atlas = TextureAtlasLayout::from_grid(
+        UVec2::splat(HERO_FRAME_SIZE),
+        HERO_ATLAS_COLUMNS,
+        HERO_ATLAS_ROWS,
+        None,
+        None,
+    );
     let texture_atlas_handle = texture_atlases.add(texture_atlas);
 
     let player = Player::new(*level);
+    let inventory = Inventory::starter(*level);
 
-    commands.spawn((
-        Sprite::from_atlas_image(
-            texture_handle,
-            TextureAtlas {
-                layout: texture_atlas_handle,
-                index: 0,
-            },
-        ),
-        Transform::from_xyz(0.0, 0.0, 2.0),
-        player,
-        AnimationTimer(Timer::from_seconds(0.1, TimerMode::Repeating)),
-    ));
+    let player_entity = commands
+        .spawn((
+            Sprite::from_atlas_image(
+                texture_handle,
+                TextureAtlas {
+                    layout: texture_atlas_handle.clone(),
+                    index: 0,
+                },
+            ),
+            Transform::from_xyz(0.0, 0.0, 2.0),
+            player,
+            inventory.clone(),
+            AnimationTimer(Timer::from_seconds(
+                HeroClip::Idle.frame_duration_secs(),
+                TimerMode::Repeating,
+            )),
+        ))
+        .id();
+
+    for slot in ClothingSlot::ALL {
+        let equipped = inventory.equipped_clothing.get(slot);
+        let initial_image = equipped
+            .and_then(|item| sheets.get(&item).cloned())
+            .unwrap_or_default();
+        let visibility = if equipped.is_some() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        commands.spawn((
+            ChildOf(player_entity),
+            ClothingLayerSprite(slot),
+            Sprite::from_atlas_image(
+                initial_image,
+                TextureAtlas {
+                    layout: texture_atlas_handle.clone(),
+                    index: 0,
+                },
+            ),
+            Transform::from_xyz(0.0, 0.0, slot.z_offset()),
+            visibility,
+        ));
+    }
+
+    commands.insert_resource(HeroClothingAssets { sheets });
 
     commands.spawn((
         HealthUi,
@@ -163,7 +396,14 @@ impl Plugin for PlayerPlugin {
         app.add_systems(Startup, setup)
             .add_systems(
                 Update,
-                (move_player, attack, follow_player, player_animations).chain(),
+                (
+                    move_player,
+                    attack,
+                    follow_player,
+                    player_animations,
+                    sync_clothing_layers,
+                )
+                    .chain(),
             )
             .add_systems(Update, attack::expire_effects.after(attack))
             .add_systems(PostUpdate, update_health_ui);
@@ -173,7 +413,6 @@ impl Plugin for PlayerPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     fn player() -> Player {
         Player::new(GameLevel::World)
@@ -207,6 +446,72 @@ mod tests {
             let world = app.world_mut();
             let mut labels = world.query_filtered::<&Text, With<HealthUi>>();
             assert_eq!(labels.single(world).unwrap().0, label);
+        }
+    }
+
+    #[test]
+    fn setup_spawns_five_clothing_layers_in_ascending_z_order_and_syncs() {
+        use bevy::asset::{AssetApp, AssetPlugin};
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<TextureAtlasLayout>()
+            .insert_resource(GameLevel::Test)
+            .add_systems(Startup, setup)
+            .add_systems(Update, (player_animations, sync_clothing_layers).chain());
+        app.update();
+
+        let world = app.world_mut();
+        let mut layer_q = world.query::<(&ClothingLayerSprite, &Transform, &Visibility, &Sprite)>();
+        let mut layers: Vec<_> = layer_q
+            .iter(world)
+            .map(|(slot, transform, vis, sprite)| {
+                (slot.0, transform.translation.z, *vis, sprite.texture_atlas.as_ref().unwrap().index)
+            })
+            .collect();
+        layers.sort_by_key(|(slot, _, _, _)| *slot);
+        assert_eq!(layers.len(), 5);
+        for pair in layers.windows(2) {
+            assert!(pair[0].1 < pair[1].1);
+        }
+        // Test level starts with Trousers, Boots, Tunic visible; Coat & Headgear hidden
+        let vis_for = |target: ClothingSlot| {
+            layers.iter().find(|(s, _, _, _)| *s == target).unwrap().2
+        };
+        assert_eq!(vis_for(ClothingSlot::Trousers), Visibility::Inherited);
+        assert_eq!(vis_for(ClothingSlot::Boots), Visibility::Inherited);
+        assert_eq!(vis_for(ClothingSlot::Tunic), Visibility::Inherited);
+        assert_eq!(vis_for(ClothingSlot::Coat), Visibility::Hidden);
+        assert_eq!(vis_for(ClothingSlot::Headgear), Visibility::Hidden);
+
+        // Equip a coat, set player running left, and verify layers mirror visibility & frame
+        {
+            let mut pq = world.query::<(&mut Player, &mut Inventory)>();
+            let (mut player, mut inv) = pq.single_mut(world).unwrap();
+            player.direction = Direction::Left;
+            player.status = PlayerStatus::Running;
+            inv.loot_items(&[crate::inventory::ItemId::Clothing(ClothingItem::CrimsonBearcloak)]);
+        }
+        app.update();
+
+        let world = app.world_mut();
+        let mut p_sprite_q = world.query_filtered::<&Sprite, With<Player>>();
+        let expected_index = p_sprite_q
+            .single(world)
+            .unwrap()
+            .texture_atlas
+            .as_ref()
+            .unwrap()
+            .index;
+        assert_eq!(expected_index, 18 + 8);
+
+        let mut layer_q = world.query::<(&ClothingLayerSprite, &Visibility, &Sprite)>();
+        for (layer, vis, sprite) in layer_q.iter(world) {
+            assert_eq!(sprite.texture_atlas.as_ref().unwrap().index, expected_index);
+            if layer.0 == ClothingSlot::Coat {
+                assert_eq!(*vis, Visibility::Inherited);
+            }
         }
     }
 
@@ -289,50 +594,102 @@ mod tests {
     }
 
     #[test]
-    fn animation_uses_direction_and_movement_state() {
+    fn animation_handles_all_six_clips_and_directions() {
         let mut app = App::new();
         app.init_resource::<Time>()
             .add_systems(Update, player_animations);
-        let mut player = player();
-        player.direction = Direction::Left;
+        let mut p = player();
+        p.direction = Direction::Left;
         let entity = app
             .world_mut()
             .spawn((
-                player,
-                AnimationTimer(Timer::from_seconds(0.1, TimerMode::Repeating)),
+                p,
+                AnimationTimer(Timer::from_seconds(0.22, TimerMode::Repeating)),
                 Sprite::from_atlas_image(Handle::default(), TextureAtlas::default()),
             ))
             .id();
 
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(101));
-        app.update();
-        assert_eq!(
+        let atlas_idx = |app: &App| {
             app.world()
                 .get::<Sprite>(entity)
                 .unwrap()
                 .texture_atlas
                 .as_ref()
                 .unwrap()
-                .index,
-            4
-        );
+                .index
+        };
 
-        app.world_mut().get_mut::<Player>(entity).unwrap().status = PlayerStatus::Walking;
+        // Idle snaps to row 1 (18), col 0
+        app.update();
+        assert_eq!(atlas_idx(&app), 18);
         app.world_mut()
             .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(101));
+            .advance_by(Duration::from_millis(230));
         app.update();
-        assert_eq!(
-            app.world()
-                .get::<Sprite>(entity)
-                .unwrap()
-                .texture_atlas
-                .as_ref()
-                .unwrap()
-                .index,
-            5
-        );
+        assert_eq!(atlas_idx(&app), 19);
+
+        // Walking snaps to row 1, col 4 and advances
+        app.world_mut().get_mut::<Player>(entity).unwrap().status = PlayerStatus::Walking;
+        app.update();
+        assert_eq!(atlas_idx(&app), 22);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(120));
+        app.update();
+        assert_eq!(atlas_idx(&app), 23);
+
+        // Running snaps to row 1, col 8
+        app.world_mut().get_mut::<Player>(entity).unwrap().status = PlayerStatus::Running;
+        app.update();
+        assert_eq!(atlas_idx(&app), 26);
+
+        // Attack plays cols 12..15 then returns to locomotion
+        app.world_mut()
+            .get_mut::<Player>(entity)
+            .unwrap()
+            .trigger_attack_duration(0.24);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(10));
+        app.update();
+        assert_eq!(atlas_idx(&app), 18 + 12);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(120));
+        app.update();
+        assert_eq!(atlas_idx(&app), 18 + 13);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(200));
+        app.update();
+        assert!(app.world().get::<Player>(entity).unwrap().action.is_none());
+        assert_eq!(atlas_idx(&app), 26);
+
+        // Interact plays cols 15..17
+        app.world_mut()
+            .get_mut::<Player>(entity)
+            .unwrap()
+            .trigger_interact();
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(10));
+        app.update();
+        assert_eq!(atlas_idx(&app), 18 + 15);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(250));
+        app.update();
+        assert_eq!(atlas_idx(&app), 18 + 16);
+
+        // Hurt plays col 17
+        app.world_mut()
+            .get_mut::<Player>(entity)
+            .unwrap()
+            .trigger_hurt();
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(10));
+        app.update();
+        assert_eq!(atlas_idx(&app), 18 + 17);
     }
 }

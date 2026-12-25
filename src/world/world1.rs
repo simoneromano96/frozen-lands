@@ -157,6 +157,99 @@ pub fn prepare_level(commands: &mut Commands, farmland: Handle<Image>, forest: H
     spawn_layer(commands, forest, 1.0, forest_objects);
 }
 
+pub(super) fn spawn_props(commands: &mut Commands, props: &super::PropAssets) {
+    use crate::inventory::{Chest, ChestKind, ClothingItem, ItemId, SwordVariant};
+
+    // Campsite chest beside the tent holding the alternate sword and heavy winter gear
+    commands.spawn((
+        Sprite::from_atlas_image(
+            props.weapons_chest_image.clone(),
+            TextureAtlas {
+                layout: props.chest_layout.clone(),
+                index: 0,
+            },
+        ),
+        Transform::from_xyz(-224.0, 56.0, 1.5),
+        Chest {
+            kind: ChestKind::Weapons,
+            label: "Campsite Chest",
+            contents: vec![
+                ItemId::Weapon(SwordVariant::EmberClaymore),
+                ItemId::Clothing(ClothingItem::CrimsonBearcloak),
+                ItemId::Clothing(ClothingItem::WolfpeltHood),
+                ItemId::Clothing(ClothingItem::ChainmailHauberk),
+                ItemId::Clothing(ClothingItem::RangerGreaves),
+                ItemId::Clothing(ClothingItem::IronshodBoots),
+            ],
+            opened: false,
+        },
+    ));
+
+    commands.spawn((
+        Sprite::from_image(props.weapon_rack.clone()),
+        Transform::from_xyz(-296.0, 112.0, 1.4),
+    ));
+    commands.spawn((
+        Sprite::from_atlas_image(
+            props.crates_barrels.clone(),
+            TextureAtlas {
+                layout: props.two_col_layout.clone(),
+                index: 0,
+            },
+        ),
+        Transform::from_xyz(-148.0, 112.0, 1.4),
+    ));
+    commands.spawn((
+        Sprite::from_atlas_image(
+            props.crates_barrels.clone(),
+            TextureAtlas {
+                layout: props.two_col_layout.clone(),
+                index: 1,
+            },
+        ),
+        Transform::from_xyz(-420.0, -240.0, 1.4),
+    ));
+
+    for (x, y) in [
+        (-120.0, 64.0),
+        (-320.0, 64.0),
+        (310.0, 64.0),
+        (310.0, -110.0),
+    ] {
+        commands.spawn((
+            Sprite::from_atlas_image(
+                props.brazier_image.clone(),
+                TextureAtlas {
+                    layout: props.brazier_layout.clone(),
+                    index: 0,
+                },
+            ),
+            Transform::from_xyz(x, y, 1.45),
+            super::AnimatedProp {
+                timer: Timer::from_seconds(0.14, TimerMode::Repeating),
+                frames: 3,
+            },
+        ));
+    }
+
+    for (frame, (x, y)) in [
+        (0, (290.0, 180.0)),
+        (1, (515.0, 150.0)),
+        (0, (290.0, -240.0)),
+    ] {
+        commands.spawn((
+            Sprite::from_atlas_image(
+                props.ice_crystals.clone(),
+                TextureAtlas {
+                    layout: props.two_col_layout.clone(),
+                    index: frame,
+                },
+            ),
+            Transform::from_xyz(x, y, 1.35),
+        ));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

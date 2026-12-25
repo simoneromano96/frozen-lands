@@ -1,7 +1,9 @@
+mod inventory;
 mod player;
 mod world;
 
 use bevy::{app::AppExit, prelude::*};
+use inventory::InventoryPlugin;
 use player::PlayerPlugin;
 use world::WorldPlugin;
 
@@ -31,7 +33,7 @@ fn main() {
     App::new()
         .insert_resource(level)
         .add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()))
-        .add_plugins((PlayerPlugin, WorldPlugin))
+        .add_plugins((PlayerPlugin, InventoryPlugin, WorldPlugin))
         .add_systems(Startup, setup_camera)
         .add_systems(Update, exit_on_escape)
         .run();

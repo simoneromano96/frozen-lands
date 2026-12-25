@@ -11,19 +11,33 @@ cargo run
 Bevy 0.20 requires Rust 1.97.1 or newer. On Linux, Bevy also requires the
 native dependencies listed in its [Linux setup guide](https://github.com/bevyengine/bevy/blob/main/docs/linux_dependencies.md).
 
-Move with WASD, hold left Shift to run, press Space to attack in the direction
-you face (nearby enemies can be hit from any side), and press Escape to quit.
-The camera follows the player through a snowbound campsite, frozen fields, and
-frosted forest, with a road crossing an icy river.
+## Controls
 
-Run the enemy test arena with:
+- **WASD**: Move
+- **Left Shift**: Run (while moving)
+- **Space**: Attack in the direction you face (nearby enemies can be hit from any side)
+- **E**: Open a nearby Weapons Chest, Clothing Chest, or Campsite Chest
+- **I / Tab**: Open or close the Inventory & Equipment panel
+- **Q**: Quick-swap between owned sword variants
+- **1–9**: Toggle equip on inventory items directly
+- **Up / Down + Enter** (or **mouse click**): Navigate and equip/unequip items inside the inventory
+- **Escape**: Quit
+
+## Features
+
+- **Dual Sword Variants**:
+  - **Frostbrand Longsword**: Fast crystalline blade with crisp reach (`96` range, `25` damage).
+  - **Hearthfire Claymore**: Heavy rune-forged greatsword with wide cleave arc (`128` range, `50` damage).
+- **5-Layer Clothing System**: Pixel-locked hero spritesheets (`18x4` frames with Idle, Walk, Run, Attack, Interact, and Hurt animations in 4 directions) supporting independent `Trousers`, `Boots`, `Inner Tunic`, `Outer Coat` (parted front reveals the tunic underneath), and `Headgear` layers that contribute Armor and Warmth.
+- **World & Test Arena Props**: Animated stone braziers, weapon racks, outfit stands, supply crates, barrels, glacial ice crystals, and a combat training dummy.
+
+Run the enemy & equipment test arena with:
 
 ```sh
 cargo run -- --test-level
 ```
 
-Wolves chase and attack the player in this arena, where player health is infinite.
-Hit a nearby wolf with an attack to defeat it.
+In the test arena, player health is infinite and the player starts with inner base clothes and no weapon. Loot the **Weapons Chest** (both sword variants) and the **Clothing Chest** (coats, headgear, chainmail hauberk, ranger trousers, and ironshod boots), test weapon reach on the indestructible **Training Dummy**, or battle the chasing wolves.
 
 For standalone builds, place the `assets` directory next to the executable,
 or set `BEVY_ASSET_ROOT` to the directory containing `assets`.

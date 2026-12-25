@@ -10,18 +10,23 @@ pub fn move_player(
     mut players: Query<(&mut Player, &mut Transform)>,
 ) {
     if let Ok((mut player, mut transform)) = players.single_mut() {
-        // Handle translations
-        let mut speed_multiplier = 1.0;
+        let moving = keyboard_input.any_pressed([
+            KeyCode::KeyW,
+            KeyCode::KeyA,
+            KeyCode::KeyS,
+            KeyCode::KeyD,
+        ]);
+        let sprinting = moving && keyboard_input.pressed(KeyCode::ShiftLeft);
+        let speed_multiplier = if sprinting { RUN_MULTIPLIER } else { 1.0 };
 
-        // Add walking
-        if keyboard_input.any_pressed([KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD])
-        {
-            player.status = PlayerStatus::Walking;
-        }
-        if keyboard_input.pressed(KeyCode::ShiftLeft) {
-            speed_multiplier = RUN_MULTIPLIER;
-            player.status = PlayerStatus::Running;
-        }
+        player.status = if sprinting {
+            PlayerStatus::Running
+        } else if moving {
+            PlayerStatus::Walking
+        } else {
+            PlayerStatus::Idle
+        };
+
         if keyboard_input.pressed(KeyCode::KeyW) {
             transform.translation.y += BASE_MOVEMENT_SPEED * speed_multiplier;
             player.direction = Direction::Up;
@@ -37,15 +42,6 @@ pub fn move_player(
         if keyboard_input.pressed(KeyCode::KeyD) {
             transform.translation.x += BASE_MOVEMENT_SPEED * speed_multiplier;
             player.direction = Direction::Right;
-        }
-        // When movement input has been released, go back to idle state
-        if keyboard_input.any_just_released([
-            KeyCode::KeyW,
-            KeyCode::KeyA,
-            KeyCode::KeyS,
-            KeyCode::KeyD,
-        ]) {
-            player.status = PlayerStatus::Idle;
         }
     }
 }

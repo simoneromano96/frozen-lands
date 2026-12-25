@@ -1,21 +1,29 @@
 use bevy::prelude::*;
 
-use super::{Direction, Player};
+use crate::inventory::{Inventory, SwordVariant, WeaponStats};
 
-const ATTACK_RANGE: f32 = 96.0;
-const CLOSE_ATTACK_RANGE: f32 = 64.0;
+use super::{Direction, Player};
 
 #[derive(Component)]
 pub(crate) struct Attackable;
 
+#[derive(Component, Default)]
+pub(crate) struct TrainingDummy {
+    pub hit_flash: Option<Timer>,
+}
+
 #[derive(Resource)]
-pub(crate) struct AttackAssets(pub Handle<Image>);
+pub(crate) struct AttackAssets {
+    pub frostbrand: Handle<Image>,
+    pub ember_claymore: Handle<Image>,
+}
 
 #[derive(Component)]
 pub(super) struct AttackEffect {
     timer: Timer,
     origin: Vec2,
     direction: Vec2,
+    swing_arc: f32,
 }
 
 #[derive(Component)]
@@ -54,16 +62,34 @@ pub(crate) fn spawn_hit_effect(commands: &mut Commands, position: Vec2, color: C
 pub(crate) fn attack(
     mut commands: Commands,
     keyboard: Res<ButtonInput<KeyCode>>,
-    player: Query<(&Player, &Transform)>,
-    targets: Query<(Entity, &Transform), (With<Attackable>, Without<Player>)>,
+    mut player: Query<(&mut Player, &Transform, Option<&Inventory>)>,
+    mut targets: Query<
+        (Entity, &Transform, Option<&mut TrainingDummy>),
+        (With<Attackable>, Without<Player>),
+    >,
     assets: Option<Res<AttackAssets>>,
 ) {
     if !keyboard.just_pressed(KeyCode::Space) {
         return;
     }
-    let Ok((player, transform)) = player.single() else {
+    let Ok((mut player, transform, inventory)) = player.single_mut() else {
         return;
     };
+
+    let (active_sword, stats) = match inventory {
+        Some(inv) => match inv.equipped_weapon {
+            Some(sword) => (Some(sword), sword.stats()),
+            None => (None, WeaponStats::unarmed()),
+        },
+        // Default to Frostbrand in minimal unit tests that spawn Player without Inventory
+        None => (
+            Some(SwordVariant::Frostbrand),
+            SwordVariant::Frostbrand.stats(),
+        ),
+    };
+
+    player.trigger_attack_duration(stats.swing_duration.max(0.18));
+
     let direction = match player.direction {
         Direction::Down => Vec2::NEG_Y,
         Direction::Left => Vec2::NEG_X,
@@ -71,39 +97,52 @@ pub(crate) fn attack(
         Direction::Up => Vec2::Y,
     };
     let origin = transform.translation.truncate();
-    for (entity, target) in &targets {
+    for (entity, target, dummy) in &mut targets {
         let offset = target.translation.truncate() - origin;
         let distance = offset.length();
-        if distance <= ATTACK_RANGE
-            && (distance <= CLOSE_ATTACK_RANGE || direction.dot(offset) >= distance * 0.5)
+        if distance <= stats.range
+            && (distance <= stats.close_range || direction.dot(offset) >= distance * stats.cone_dot)
         {
-            spawn_hit_effect(
-                &mut commands,
-                target.translation.truncate(),
-                Color::srgba(0.58, 0.86, 1.0, 1.0),
-            );
-            commands.entity(entity).despawn();
+            spawn_hit_effect(&mut commands, target.translation.truncate(), stats.spark_color);
+            if let Some(mut dummy) = dummy {
+                dummy.hit_flash = Some(Timer::from_seconds(0.26, TimerMode::Once));
+            } else {
+                commands.entity(entity).despawn();
+            }
         }
     }
 
     let facing_angle = direction.y.atan2(direction.x);
-    let swing_start = Vec2::from_angle(facing_angle - 0.45);
+    let half_arc = stats.swing_arc * 0.5;
+    let swing_start = Vec2::from_angle(facing_angle - half_arc);
     let position = origin + swing_start * 22.0;
-    let mut sprite = assets
-        .map(|assets| Sprite::from_image(assets.0.clone()))
-        .unwrap_or_else(|| {
-            Sprite::from_color(Color::srgba(1.0, 0.9, 0.4, 0.9), Vec2::new(44.0, 8.0))
-        });
-    sprite.custom_size = Some(Vec2::splat(48.0));
+    let mut sprite = match (active_sword, assets.as_deref()) {
+        (Some(SwordVariant::Frostbrand), Some(assets)) => {
+            Sprite::from_image(assets.frostbrand.clone())
+        }
+        (Some(SwordVariant::EmberClaymore), Some(assets)) => {
+            Sprite::from_image(assets.ember_claymore.clone())
+        }
+        (None, _) => Sprite::from_color(
+            Color::srgba(0.84, 0.94, 1.0, 0.72),
+            Vec2::new(stats.sprite_size, 10.0),
+        ),
+        (_, None) => Sprite::from_color(
+            stats.spark_color,
+            Vec2::new(stats.sprite_size, 8.0),
+        ),
+    };
+    sprite.custom_size = Some(Vec2::splat(stats.sprite_size));
     commands.spawn((
         sprite,
         Transform::from_xyz(position.x, position.y, 3.0).with_rotation(Quat::from_rotation_z(
-            facing_angle - std::f32::consts::FRAC_PI_4 - 0.45,
+            facing_angle - std::f32::consts::FRAC_PI_4 - half_arc,
         )),
         AttackEffect {
-            timer: Timer::from_seconds(0.15, TimerMode::Once),
+            timer: Timer::from_seconds(stats.swing_duration, TimerMode::Once),
             origin,
             direction,
+            swing_arc: stats.swing_arc,
         },
     ));
 }
@@ -117,7 +156,7 @@ pub(super) fn expire_effects(
     for (entity, mut effect, mut transform, mut sprite) in &mut effects {
         let finished = effect.timer.tick(time.delta()).just_finished();
         let progress = effect.timer.fraction();
-        let swing = (progress - 0.5) * 0.9;
+        let swing = (progress - 0.5) * effect.swing_arc;
         let facing_angle = effect.direction.y.atan2(effect.direction.x);
         let offset = Vec2::from_angle(facing_angle + swing) * (22.0 + 10.0 * progress);
         transform.translation = (effect.origin + offset).extend(3.0);
@@ -146,6 +185,7 @@ pub(super) fn expire_effects(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory::ItemId;
     use crate::GameLevel;
     use std::time::Duration;
 
@@ -215,5 +255,91 @@ mod tests {
         assert_eq!(effects.iter(world).count(), 0);
         let mut sparks = world.query::<&HitSpark>();
         assert_eq!(sparks.iter(world).count(), 0);
+    }
+
+    #[test]
+    fn claymore_has_longer_reach_and_wider_cleave_than_frostbrand() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<Time>()
+            .add_systems(Update, attack);
+        let mut player = Player::new(GameLevel::Test);
+        player.direction = Direction::Right;
+        let mut inv = Inventory::starter(GameLevel::Test);
+        inv.loot_items(&[
+            ItemId::Weapon(SwordVariant::Frostbrand),
+            ItemId::Weapon(SwordVariant::EmberClaymore),
+        ]);
+        let player_entity = app
+            .world_mut()
+            .spawn((player, inv, Transform::default()))
+            .id();
+
+        let far_target = app
+            .world_mut()
+            .spawn((Attackable, Transform::from_xyz(115.0, 0.0, 0.0)))
+            .id();
+        let wide_target = app
+            .world_mut()
+            .spawn((Attackable, Transform::from_xyz(35.0, 90.0, 0.0)))
+            .id();
+
+        // Frostbrand misses both far (115) and wide angle targets
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Space);
+        app.update();
+        assert!(app.world().get_entity(far_target).is_ok());
+        assert!(app.world().get_entity(wide_target).is_ok());
+
+        // Swap to EmberClaymore -> defeats both!
+        app.world_mut()
+            .get_mut::<Inventory>(player_entity)
+            .unwrap()
+            .cycle_weapon();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Space);
+        app.update();
+        assert!(app.world().get_entity(far_target).is_err());
+        assert!(app.world().get_entity(wide_target).is_err());
+    }
+
+    #[test]
+    fn training_dummy_sparks_without_despawning() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, attack);
+        let mut player = Player::new(GameLevel::Test);
+        player.direction = Direction::Left;
+        app.world_mut().spawn((player, Transform::default()));
+        let dummy = app
+            .world_mut()
+            .spawn((
+                Attackable,
+                TrainingDummy::default(),
+                Transform::from_xyz(-50.0, 0.0, 1.45),
+            ))
+            .id();
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Space);
+        app.update();
+
+        assert!(app.world().get_entity(dummy).is_ok());
+        assert!(
+            app.world()
+                .get::<TrainingDummy>(dummy)
+                .unwrap()
+                .hit_flash
+                .is_some()
+        );
+        let world = app.world_mut();
+        let mut sparks = world.query::<&HitSpark>();
+        assert_eq!(sparks.iter(world).count(), 9);
     }
 }
