@@ -25,5 +25,10 @@ cargo run -- --test-level
 Wolves chase and attack the player in this arena, where player health is infinite.
 Hit a nearby wolf with an attack to defeat it.
 
+The normal world is described in `assets/levels/intro.ron` and parsed once when
+the game starts. Level definitions use typed RON fields for map regions,
+tree groups, and decorations; atlas tile indices remain in Rust. The test arena
+remains hard-coded.
+
 For standalone builds, place the `assets` directory next to the executable,
 or set `BEVY_ASSET_ROOT` to the directory containing `assets`.

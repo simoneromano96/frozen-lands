@@ -4,8 +4,8 @@ use bevy_ecs_tilemap::prelude::*;
 const SIZE: TilemapSize = TilemapSize { x: 36, y: 26 };
 const FARMLAND_COLUMNS: u32 = 32;
 const FOREST_COLUMNS: u32 = 26;
-const RIVER_LEFT: u32 = 23;
-const ROAD_BOTTOM: u32 = 11;
+
+use super::level::{DecorationKind, LevelDefinition, TreeGroupKind};
 
 fn atlas(column: u32, row: u32, columns: u32) -> u32 {
     row * columns + column
@@ -21,29 +21,28 @@ pub(super) fn ground(x: u32, y: u32) -> Option<u32> {
     Some(atlas(grass, 0, FARMLAND_COLUMNS))
 }
 
-fn dirt(x: u32, y: u32) -> Option<u32> {
-    let tile = if (ROAD_BOTTOM..=ROAD_BOTTOM + 2).contains(&y) {
-        let row = if (y == ROAD_BOTTOM + 2 && (13..=15).contains(&x))
-            || (y == ROAD_BOTTOM && (8..=10).contains(&x))
-        {
+fn dirt(x: u32, y: u32, level: &LevelDefinition) -> Option<u32> {
+    let tile = if level.road.contains(x, y) {
+        let row = if level.road_caps.iter().any(|cap| cap.contains(x, y)) {
             2
         } else {
-            3 - (y - ROAD_BOTTOM)
+            3 - (y - level.road.y)
         };
         Some((4, row))
-    } else if (8..=10).contains(&x) && (9..=10).contains(&y) {
-        Some((3 + x - 8, 2))
-    } else if (6..=12).contains(&x) && (5..=8).contains(&y) {
-        let column = if x == 6 {
+    } else if level.camp.contains(x, y) {
+        Some((3 + x - level.camp.x, 2))
+    } else if level.farm.contains(x, y) {
+        let column = if x == level.farm.x {
             3
-        } else if x == 12 {
+        } else if x == level.farm.x + level.farm.width - 1 {
             5
         } else {
             4
         };
-        let row = if y == 8 && !(8..=10).contains(&x) {
+        let in_camp_columns = (level.camp.x..level.camp.x + level.camp.width).contains(&x);
+        let row = if y == level.farm.y + level.farm.height - 1 && !in_camp_columns {
             1
-        } else if y == 5 {
+        } else if y == level.farm.y {
             3
         } else {
             2
@@ -55,72 +54,73 @@ fn dirt(x: u32, y: u32) -> Option<u32> {
     tile.map(|(column, row)| atlas(column, row, FARMLAND_COLUMNS))
 }
 
-fn river(x: u32, _y: u32) -> Option<u32> {
-    (RIVER_LEFT..=RIVER_LEFT + 2)
-        .contains(&x)
-        .then(|| atlas(23 + x - RIVER_LEFT, 1, FOREST_COLUMNS))
+fn river(x: u32, y: u32, level: &LevelDefinition) -> Option<u32> {
+    level
+        .river
+        .contains(x, y)
+        .then(|| atlas(23 + x - level.river.x, 1, FOREST_COLUMNS))
 }
 
-fn crops(x: u32, y: u32) -> Option<u32> {
+fn crops(x: u32, y: u32, level: &LevelDefinition) -> Option<u32> {
+    let x = x as i32 - level.farm.x as i32;
+    let y = y as i32 - level.farm.y as i32;
     let tile = match (x, y) {
-        (7 | 9 | 11, 6) => Some((14, 5)),
-        (7 | 9 | 11, 7) => Some((14, 4)),
-        (8 | 10, 6) => Some((14, 3)),
-        (8 | 10, 7) => Some((29, 2)),
-        (5, 6) => Some((6, 4)),
-        (5, 7) => Some((7, 4)),
+        (1 | 3 | 5, 1) => Some((14, 5)),
+        (1 | 3 | 5, 2) => Some((14, 4)),
+        (2 | 4, 1) => Some((14, 3)),
+        (2 | 4, 2) => Some((29, 2)),
+        (-1, 1) => Some((6, 4)),
+        (-1, 2) => Some((7, 4)),
         _ => None,
     };
     tile.map(|(column, row)| atlas(column, row, FARMLAND_COLUMNS))
 }
 
-fn forest_objects(x: u32, y: u32) -> Option<u32> {
-    if (RIVER_LEFT..=RIVER_LEFT + 2).contains(&x) && (ROAD_BOTTOM..=ROAD_BOTTOM + 2).contains(&y) {
+fn forest_objects(x: u32, y: u32, level: &LevelDefinition) -> Option<u32> {
+    if level.river.contains(x, y) && level.road.contains(x, y) {
         return Some(atlas(17, 6, FOREST_COLUMNS));
     }
 
     // Sprite sheet rows run downwards, while tilemap coordinates run upwards.
-    for (left, bottom, source_x, source_y) in [
-        (13, 14, 6, 6),
-        (2, 19, 0, 5),
-        (6, 20, 0, 5),
-        (18, 20, 0, 5),
-        (28, 20, 0, 5),
-        (32, 19, 0, 5),
-        (1, 4, 0, 5),
-        (14, 2, 0, 5),
-        (19, 3, 0, 5),
-        (28, 3, 0, 5),
-        (32, 5, 0, 5),
-    ] {
-        if (left..left + 3).contains(&x) && (bottom..bottom + 4).contains(&y) {
+    for group in &level.tree_groups {
+        if (group.x..group.x + 3).contains(&x) && (group.y..group.y + 4).contains(&y) {
+            let (source_x, source_y) = match group.kind {
+                TreeGroupKind::FrostPines => (0, 5),
+                TreeGroupKind::Outpost => (6, 6),
+            };
             return Some(atlas(
-                source_x + x - left,
-                source_y + 3 - (y - bottom),
+                source_x + x - group.x,
+                source_y + 3 - (y - group.y),
                 FOREST_COLUMNS,
             ));
         }
     }
 
-    match (x, y) {
-        (18, 16) => Some(atlas(11, 3, FOREST_COLUMNS)),
-        (18, 15) => Some(atlas(11, 4, FOREST_COLUMNS)),
-        (20, 16) => Some(atlas(9, 4, FOREST_COLUMNS)),
-        (10, 16) | (27, 16) | (30, 8) | (4, 10) => Some(atlas(9, 1, FOREST_COLUMNS)),
-        _ => None,
-    }
+    level.decorations.iter().find_map(|decoration| {
+        if (decoration.x, decoration.y) != (x, y) {
+            return None;
+        }
+        let (column, row) = match decoration.kind {
+            DecorationKind::CampMarkerTop => (11, 3),
+            DecorationKind::CampMarkerBase => (11, 4),
+            DecorationKind::SupplyCache => (9, 4),
+            DecorationKind::SnowyShrub => (9, 1),
+        };
+        Some(atlas(column, row, FOREST_COLUMNS))
+    })
 }
 
-pub(super) fn spawn_layer(
+fn spawn_sized_layer(
     commands: &mut Commands,
     texture: Handle<Image>,
     depth: f32,
+    size: TilemapSize,
     tile_at: impl Fn(u32, u32) -> Option<u32>,
 ) {
     let tilemap = commands.spawn_empty().id();
-    let mut storage = TileStorage::empty(SIZE);
-    for y in 0..SIZE.y {
-        for x in 0..SIZE.x {
+    let mut storage = TileStorage::empty(size);
+    for y in 0..size.y {
+        for x in 0..size.x {
             if let Some(texture_index) = tile_at(x, y) {
                 let position = TilePos { x, y };
                 let tile = commands
@@ -139,7 +139,7 @@ pub(super) fn spawn_layer(
     let tile_size = TilemapTileSize { x: 64.0, y: 64.0 };
     commands.entity(tilemap).insert(TilemapBundle {
         grid_size: tile_size.into(),
-        size: SIZE,
+        size,
         storage,
         texture: TilemapTexture::Single(texture),
         tile_size,
@@ -149,12 +149,38 @@ pub(super) fn spawn_layer(
     });
 }
 
-pub fn prepare_level(commands: &mut Commands, farmland: Handle<Image>, forest: Handle<Image>) {
-    spawn_layer(commands, farmland.clone(), 0.0, ground);
-    spawn_layer(commands, farmland.clone(), 0.1, dirt);
-    spawn_layer(commands, forest.clone(), 0.2, river);
-    spawn_layer(commands, farmland, 0.3, crops);
-    spawn_layer(commands, forest, 1.0, forest_objects);
+pub(super) fn spawn_layer(
+    commands: &mut Commands,
+    texture: Handle<Image>,
+    depth: f32,
+    tile_at: impl Fn(u32, u32) -> Option<u32>,
+) {
+    spawn_sized_layer(commands, texture, depth, SIZE, tile_at);
+}
+
+pub fn prepare_level(
+    commands: &mut Commands,
+    farmland: Handle<Image>,
+    forest: Handle<Image>,
+    definition: &LevelDefinition,
+) {
+    let size = TilemapSize {
+        x: definition.size[0],
+        y: definition.size[1],
+    };
+    spawn_sized_layer(commands, farmland.clone(), 0.0, size, ground);
+    spawn_sized_layer(commands, farmland.clone(), 0.1, size, |x, y| {
+        dirt(x, y, definition)
+    });
+    spawn_sized_layer(commands, forest.clone(), 0.2, size, |x, y| {
+        river(x, y, definition)
+    });
+    spawn_sized_layer(commands, farmland, 0.3, size, |x, y| {
+        crops(x, y, definition)
+    });
+    spawn_sized_layer(commands, forest, 1.0, size, |x, y| {
+        forest_objects(x, y, definition)
+    });
 }
 
 #[cfg(test)]
@@ -163,9 +189,18 @@ mod tests {
 
     #[test]
     fn creates_layered_level_with_camp_fields_road_and_river() {
+        let definition =
+            super::super::level::parse_level(include_bytes!("../../assets/levels/intro.ron"))
+                .unwrap();
+        let level_for_setup = definition.clone();
         let mut app = App::new();
-        app.add_systems(Startup, |mut commands: Commands| {
-            prepare_level(&mut commands, Handle::default(), Handle::default());
+        app.add_systems(Startup, move |mut commands: Commands| {
+            prepare_level(
+                &mut commands,
+                Handle::default(),
+                Handle::default(),
+                &level_for_setup,
+            );
         });
         app.update();
 
@@ -190,23 +225,25 @@ mod tests {
                 .map(|entity| world.get::<TileTextureIndex>(entity).unwrap().0)
         };
 
-        for y in 0..SIZE.y {
-            for x in 0..SIZE.x {
+        for y in 0..definition.size[1] {
+            for x in 0..definition.size[0] {
                 assert!(tile(layer(0.0), x, y).is_some());
             }
-            assert!(tile(layer(0.2), RIVER_LEFT + 1, y).is_some());
+            assert!(tile(layer(0.2), definition.river.x + 1, y).is_some());
         }
-        for x in 0..SIZE.x {
-            assert!(tile(layer(0.1), x, ROAD_BOTTOM + 1).is_some());
+        for x in 0..definition.size[0] {
+            assert!(tile(layer(0.1), x, definition.road.y + 1).is_some());
         }
-        for y in 8..=ROAD_BOTTOM {
+        for y in definition.camp.y - 1..=definition.road.y {
             assert!(tile(layer(0.1), 9, y).is_some());
         }
         assert_eq!(tile(layer(1.0), 13, 17), Some(atlas(6, 6, FOREST_COLUMNS)));
         assert_eq!(tile(layer(1.0), 15, 14), Some(atlas(8, 9, FOREST_COLUMNS)));
         assert!(tile(layer(0.3), 9, 6).is_some());
-        for x in RIVER_LEFT..=RIVER_LEFT + 2 {
-            for y in ROAD_BOTTOM..=ROAD_BOTTOM + 2 {
+        assert_eq!(tile(layer(0.1), 9, 8), Some(atlas(4, 2, FARMLAND_COLUMNS)));
+        assert_eq!(tile(layer(0.1), 7, 8), Some(atlas(4, 1, FARMLAND_COLUMNS)));
+        for x in definition.river.x..definition.river.x + definition.river.width {
+            for y in definition.road.y..definition.road.y + definition.road.height {
                 assert!(tile(layer(0.2), x, y).is_some());
                 assert!(tile(layer(1.0), x, y).is_some());
             }
