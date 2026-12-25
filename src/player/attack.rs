@@ -199,6 +199,8 @@ pub(crate) fn apply_damage_to_target(
         return;
     }
     if let Some(enemy) = enemy {
+        // A wounded wolf always notices its attacker — no sniping from outside the aggro range
+        enemy.provoke();
         let effective = if enemy.is_staggered() {
             damage * STAGGERED_DAMAGE_MUL
         } else {

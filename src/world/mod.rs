@@ -608,12 +608,12 @@ fn setup_loaded_world(
             .is_none_or(|v| v != "true")
         && definition.title == "Hearthstead Crossing"
     {
-        for (wx, wy) in [(320.0, 520.0), (495.0, 525.0), (630.0, 495.0)] {
-            let wp = definition.point_to_world(wx, wy);
+        // Glowing facade windows of the new longhouse (world coords over the painted art)
+        for (wx, wy) in [(-1510.0, 418.0), (-1238.0, 379.0), (-966.0, 418.0), (-598.0, 514.0)] {
             commands.spawn((
-                Transform::from_xyz(wp.x, wp.y, 1.0),
+                Transform::from_xyz(wx, wy, 1.0),
                 WarmLightSource {
-                    radius: 140.0,
+                    radius: 175.0,
                     strength: 0.72,
                 },
                 LevelScoped,
@@ -1055,6 +1055,7 @@ impl Plugin for WorldPlugin {
                     setup_loaded_world,
                     check_level_portals.after(crate::player::move_player),
                     enemy::update_enemies.after(crate::player::attack),
+                    enemy::expire_aggro_pings,
                     animate_props,
                     animate_training_dummies,
                 ),
@@ -1125,7 +1126,7 @@ mod tests {
         let mut bg_q = world.query::<&PaintedSceneBackground>();
         assert_eq!(bg_q.iter(world).count(), 1);
         let walkability = world.resource::<LevelWalkability>().clone();
-        assert_eq!(walkability.world_bounds(), Vec2::new(1920.0, 1440.0));
+        assert_eq!(walkability.world_bounds(), Vec2::new(3840.0, 2880.0));
 
         // Player, wolves, NPCs, chests, and portal must all sit on walkable mask pixels
         let p_pos = world.get::<Transform>(player).unwrap().translation.truncate();
@@ -1133,7 +1134,7 @@ mod tests {
 
         let mut wolves = world.query::<(&enemy::Enemy, &Transform)>();
         let wolf_positions: Vec<_> = wolves.iter(world).map(|(_, t)| t.translation.truncate()).collect();
-        assert_eq!(wolf_positions.len(), 2);
+        assert_eq!(wolf_positions.len(), 8);
         for wp in wolf_positions {
             assert!(walkability.is_footprint_walkable(wp), "wolf spawn blocked: {wp}");
         }
@@ -1148,8 +1149,8 @@ mod tests {
         let mut portals = world.query::<(&LevelPortal, &Transform)>();
         let portal_pos = portals.single(world).unwrap().1.translation.truncate();
         assert!(walkability.is_footprint_walkable(portal_pos), "portal blocked: {portal_pos}");
-        // River water outside the bridge (upper center-right) must be blocked
-        let river_world = Vec2::new(1240.0 - 960.0, 720.0 - 460.0);
+        // River water mid-stream (generated-art coords 600,500) must be blocked
+        let river_world = Vec2::new(0.0, -167.0);
         assert!(!walkability.is_world_walkable(river_world), "river should be blocked");
         assert_eq!(world.resource::<QuestJournal>().order.len(), 2);
 

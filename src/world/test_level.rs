@@ -234,7 +234,7 @@ pub(super) fn prepare_level(
 
 #[cfg(test)]
 mod tests {
-    use super::enemy::{update_enemies, Enemy, ATTACK_RANGE};
+    use super::enemy::{update_enemies, AggroPing, Enemy, WolfMood, AGGRO_RANGE, ATTACK_RANGE};
     use super::*;
     use crate::{
         inventory::{interact_with_chests, Inventory},
@@ -541,5 +541,176 @@ mod tests {
             app.world().get::<Player>(player).unwrap().health,
             Health::Finite(100.0)
         );
+    }
+
+    fn wolf_app() -> App {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<ItemRegistry>()
+            .add_systems(Update, update_enemies);
+        app
+    }
+
+    fn spawn_player(app: &mut App) -> Entity {
+        app.world_mut()
+            .spawn((
+                Player::new(&GameLevel::Ron("levels/intro.ron".into())),
+                Transform::default(),
+            ))
+            .id()
+    }
+
+    fn spawn_wolf_at(app: &mut App, home: Vec2) -> Entity {
+        let mut enemy = Enemy::default();
+        enemy.home = home;
+        enemy.wander_target = home;
+        app.world_mut()
+            .spawn((
+                enemy,
+                Transform::from_xyz(home.x, home.y, 1.9),
+                Sprite::from_atlas_image(Handle::default(), TextureAtlas::default()),
+            ))
+            .id()
+    }
+
+    #[test]
+    fn prowling_wolf_ignores_player_outside_aggro_range() {
+        let mut app = wolf_app();
+        let player = spawn_player(&mut app);
+        let wolf = spawn_wolf_at(&mut app, Vec2::new(900.0, 0.0));
+        assert!(900.0 > AGGRO_RANGE);
+
+        for _ in 0..3 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_secs(1));
+            app.update();
+        }
+
+        let world = app.world();
+        assert_eq!(world.get::<Enemy>(wolf).unwrap().mood, WolfMood::Prowl);
+        let pos = world.get::<Transform>(wolf).unwrap().translation.truncate();
+        assert!(
+            pos.distance(Vec2::new(900.0, 0.0)) < 220.0,
+            "prowling wolf strayed from its home turf: {pos}"
+        );
+        assert_eq!(
+            world.get::<Player>(player).unwrap().health,
+            Health::Finite(100.0)
+        );
+    }
+
+    #[test]
+    fn wolf_aggros_with_ping_when_player_enters_aggro_range() {
+        let mut app = wolf_app();
+        spawn_player(&mut app);
+        let wolf = spawn_wolf_at(&mut app, Vec2::new(400.0, 0.0));
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(200));
+        app.update();
+
+        assert_eq!(app.world().get::<Enemy>(wolf).unwrap().mood, WolfMood::Chase);
+        let pings = app
+            .world_mut()
+            .query::<&AggroPing>()
+            .iter(app.world())
+            .count();
+        assert_eq!(pings, 1, "aggroing wolf should raise a '!' ping");
+
+        // Two seconds of pursuit closes most of the 400-unit gap
+        for _ in 0..2 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_secs(1));
+            app.update();
+        }
+        let x = app
+            .world()
+            .get::<Transform>(wolf)
+            .unwrap()
+            .translation
+            .x;
+        assert!(x < 320.0, "chasing wolf should close distance, got x={x}");
+        assert!(x >= ATTACK_RANGE - 1.0, "wolf stops at melee range");
+    }
+
+    #[test]
+    fn chasing_wolf_gives_up_when_player_flees_and_leashes_home() {
+        let mut app = wolf_app();
+        let player = spawn_player(&mut app);
+        let wolf = spawn_wolf_at(&mut app, Vec2::new(300.0, 0.0));
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(500));
+        app.update();
+        assert_eq!(app.world().get::<Enemy>(wolf).unwrap().mood, WolfMood::Chase);
+
+        // Cassian sprints far beyond the give-up range
+        app.world_mut()
+            .get_mut::<Transform>(player)
+            .unwrap()
+            .translation = Vec3::new(3000.0, 0.0, 2.0);
+        app.update();
+        assert_eq!(app.world().get::<Enemy>(wolf).unwrap().mood, WolfMood::Return);
+
+        // Six seconds of homing trot brings the wolf back to its turf
+        for _ in 0..6 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_secs(1));
+            app.update();
+        }
+        let world = app.world();
+        let pos = world.get::<Transform>(wolf).unwrap().translation.truncate();
+        assert!(
+            pos.distance(Vec2::new(300.0, 0.0)) < 200.0,
+            "wolf should leash back home, got {pos}"
+        );
+        assert_eq!(world.get::<Enemy>(wolf).unwrap().mood, WolfMood::Prowl);
+    }
+
+    #[test]
+    fn wounded_wolf_provokes_even_from_outside_aggro_range() {
+        let mut app = wolf_app();
+        spawn_player(&mut app);
+        let wolf = spawn_wolf_at(&mut app, Vec2::new(900.0, 0.0));
+
+        app.update();
+        assert_eq!(app.world().get::<Enemy>(wolf).unwrap().mood, WolfMood::Prowl);
+
+        // An arrow out of the blue: the wolf must hunt its attacker
+        app.world_mut()
+            .get_mut::<Enemy>(wolf)
+            .unwrap()
+            .provoke();
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs(1));
+        app.update();
+        assert_eq!(app.world().get::<Enemy>(wolf).unwrap().mood, WolfMood::Chase);
+        let x = app.world().get::<Transform>(wolf).unwrap().translation.x;
+        assert!(x < 850.0, "provoked wolf should give chase, got x={x}");
+    }
+
+    #[test]
+    fn pack_alarm_spreads_aggro_to_nearby_packmates_only() {
+        let mut app = wolf_app();
+        spawn_player(&mut app);
+        let scout = spawn_wolf_at(&mut app, Vec2::new(400.0, 0.0)); // inside aggro range
+        let packmate = spawn_wolf_at(&mut app, Vec2::new(700.0, 0.0)); // 300 from scout
+        let loner = spawn_wolf_at(&mut app, Vec2::new(1500.0, 0.0)); // far from both
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(100));
+        app.update();
+
+        let mood = |app: &App, e: Entity| app.world().get::<Enemy>(e).unwrap().mood;
+        assert_eq!(mood(&app, scout), WolfMood::Chase);
+        assert_eq!(mood(&app, packmate), WolfMood::Chase, "packmate joins the alarm");
+        assert_eq!(mood(&app, loner), WolfMood::Prowl, "distant wolf stays unaware");
     }
 }

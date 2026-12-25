@@ -34,9 +34,10 @@ native dependencies listed in its [Linux setup guide](https://github.com/bevyeng
 ## Features
 
 - **First World & Connected Levels**:
-  - **Hearthstead Crossing** (`assets/levels/intro.ron`): Snowbound Viking outpost, timber bridge across the frozen river, Azurine crystal shrine, frost wolves, Elder Astrid, and Scout Freya.
+  - **Hearthstead Crossing** (`assets/levels/intro.ron`): A sprawling `3840×2880` snowbound Viking outpost with a timber bridge across the frozen river, the Azurine crystal shrine, a frozen lake with a wolf den, southern pine trails, frost wolves, Elder Astrid, and Scout Freya.
   - **Hearthstead Longhouse** (`assets/levels/longhouse_interior.ron`): Warm Viking interior hall with carved timber knotwork walls, central stone long-hearth, feasting table, wolf-pelt rug, forge alcove, Blacksmith Torvald, Healer Maeve (restores full health), and armory/wardrobe chests.
 - **NPCs, Dialogs & Quests**: Persistent `QuestJournal` with multi-line dialogs, overhead `!`/`?` NPC quest markers, a live quest tracker HUD, prerequisites, objectives (`TalkToNpc`, `DefeatWolves`, `LootChest`, `VisitLevel`), and automatic item rewards.
+- **Frost Wolf AI**: Wolves prowl their home turf until Cassian enters their aggro range — an alert `!` pings overhead as they give chase. Wounded wolves always hunt their attacker, nearby packmates join the alarm, the pack separates to flank instead of stacking, escaping or dragging a wolf too far from its territory makes it disengage and trot home (with a tighter re-aggro radius), and shoreline-smooth collision keeps chases flowing around cliffs and water.
 - **Painted Scene Levels & Pixel Walkability Masks (Option B)**: Levels can declare a bespoke hand-painted background PNG (`scene.background`), a black-and-white walkability mask PNG (`scene.walkmask`), optional foreground occlusion overlay (`scene.foreground`), and continuous Y-sorting—while keeping full backwards compatibility with legacy `.tileset.ron` tilemap levels.
 - **Data-Driven Equipment (`.items.ron`)**: All weapons, shields, lanterns, and layered clothing live in `assets/items/equipment.items.ron`, backed by a validated `ItemRegistry` so custom levels can reference or extend gear without recompiling.
 - **9-Slot Paper-Doll Inventory & Dual-Hand System**:
