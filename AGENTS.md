@@ -18,6 +18,67 @@ metadata:
     - ripgrep, tokio, serde, polars, axum, cargo codebases
 ---
 
+# Frozen Lands — Agent Rules & Decision Log
+
+## 1. MANDATORY: Update this file whenever you decide or edit
+
+- Every AI session that makes a decision, edits code/assets/config, changes project direction, or uncovers an important constraint **must record it in the Decision & Change Log below before finishing**.
+- Add each new entry **at the top of the log** (newest first). Never delete, rewrite, or reorder older entries; log reversals or corrections as a new dated entry.
+- Each entry must state: **date + task**, **decisions made (and why)**, **files changed**, **verification run**, and **follow-ups / caveats**. Skip only purely cosmetic typo fixes.
+- Also keep the **Project Snapshot** below current whenever an invariant or convention in it changes (atlas layout, layer order, asset dimensions, file paths, render order, tooling).
+
+## 2. Project Snapshot (keep current)
+
+- **Game / engine**: *Frozen Lands*, cozy Nordic dark-fantasy action RPG in Bevy 0.20 (Rust 2024). Code lives in `src/{main.rs,player,world,inventory,quest,abilities}`.
+- **Levels**: painted-scene levels (`assets/levels/*.ron`) with `walkmask`, `world_size`, and ordered `layers: [{ image, sort }]`. `sort` is `Background` (z=0), `Overlay` (z=100), or `GroundLine([(x,y),...])` (occluder sliced into 32 px source-pixel columns; per-column z via `y_sort_z`). Legacy `background` / `foreground` shorthand and legacy tileset levels remain supported. Shared z model: `y_sort_z(foot_y) = clamp(50 - foot_y * 0.01, 25, 75)` for Y-sorted entities/layers/combat FX; `SCENE_TOP_OVERLAY_Z = 110` for reticle/charge bar; player child clothing/hand offsets stay below occluders (max local +0.09 vs min occluder gap ~0.14). Hearthstead Crossing uses tightly traced `hearthstead_crossing_fg_bridge_{far,near}.png` (1152×864 RGBA, pixel copies of bg rail pixels; transparent elsewhere) for both bridge railings.
+- **Equipment data**: `assets/items/equipment.items.ron` is the source of truth for items, icons, and clothing `sheet` paths (loaded/validated in `src/inventory/catalog.rs`). `cargo test` asserts sheet/icon/prop dimensions — run it after any asset layout change.
+- **Art direction**: Banner Saga × Drova hand-painted matte gouache; desaturated cold Nordic palette; crisp dark charcoal ink outlines (`#14171E`); natural top-left key light; RGBA transparent backgrounds, no text/grid lines/borders. Realistic-leaning adult 1:6.5 proportions, never chibi/flat-vector.
+- **Hero atlas** (`assets/player/spritesheet.png`): 4608×2048 RGBA = 18 columns × 8 rows of 256×256 frames.
+  - Rows: `Down, DownLeft, Left, UpLeft, Up, UpRight, Right, DownRight`.
+  - Columns: `Idle 0–3`, `Walk 4–7`, `Run 8–11`, `Attack 12–14`, `Interact 15–16`, `Hurt 17` (mirrors `src/player/mod.rs`).
+  - Feet baseline y ≈ 227, horizontal center x ≈ 128; soft contact shadow lives only in the base sheet.
+  - Cassian: unarmed/unarmored base (dark-slate short-sleeve under-tunic + belt, breeches, leather foot wraps), tousled copper-red hair, cobalt woad under his **left** eye (viewer's right when facing Down/3-4 fronts; shown on the cheek in both Left and Right profiles per art spec).
+- **Clothing layers** (`assets/player/clothing/`, 15 sheets, 4608×2048 RGBA, same layout/poses as the base):
+  - Render order: `Trousers → Shoes → BaseLayer → MidLayer → OuterLayer → Gloves → Helmet`.
+  - Layers contain **garment pixels only** (no ground shadow). They must stay transparent wherever lower renders should show: parted coat fronts reveal inner layers, base/mid/outer layers never cover legs or head, trousers/shoes never overwrite upper wear.
+  - `head_scarf` and `head_hood` occupy the Helmet slot. `head_helm` keeps the nasal guard on front/side rows and hides it on `Up/UpLeft/UpRight`. `head_hood` hides hair, adds shoulder pelt on back rows, and covers stray base hair with a fur cap.
+  - Inventory paper-doll preview uses frame index 0 of each sheet.
+- **Props** (`assets/props/`): 512×512 per frame; two-frame sheets are 1024×512 side by side (frame 0 left, frame 1 right).
+- **Art generation pipeline (not committed; lived in `/tmp/opencode/pipeline`)**: generated per-direction loco/action grids with an image model, sliced and normalized with Python/PIL + numpy/scipy, then built clothing layers by editing 6×3 base contact sheets and extracting garment pixels against the base frames with semantic zone masks. `github-copilot/gpt-image-2.5-flare` was primary; after its monthly quota ran out, `openrouter/openai/gpt-image-2.6-flare` was the working fallback (`opencode/*` image models fail with invalid credential; `openrouter/google/gemini-nano-banana-3` works but rejects 2:1 aspect). `art_references/` is git-ignored.
+
+## 3. Decision & Change Log (newest first — add new entries directly below this line)
+
+### 2026-12-25 — Layered painted scenes: bridge railing occlusion + Y-sorted combat FX
+
+- **Task**: Player (and wolves) rendered above bridge railings because railings were baked into the z=0 background; the existing `scene.foreground` fixed z=8 overlay was insufficient (would cover characters in front of the rail and all combat FX).
+- **Decisions**
+  - Added `scene.layers` with `PaintedLayer { image, sort }` and `LayerSort = Background | Overlay | GroundLine(points)` in `world/level.rs`; legacy `background` / `foreground` shorthands still resolve into the same ordered layer list. Validation requires a non-empty walkmask, at least one background layer, non-empty unique valid images, and ≥1 finite in-bounds ground-line point.
+  - `GroundLine` occluders render as 32 px source-pixel column slices via `Sprite::rect` with z interpolated from the polyline at each slice center, so entities north of the rail base draw behind it and entities south draw in front.
+  - Shared `y_sort_z(foot_y) = clamp(50 - foot_y * 0.01, 25, 75)` used by `YSorted` entities and scene layers. Steep 0.01/px slope guarantees ≥0.14 z separation when standing at the walk footprint boundary against an occluder, exceeding the player's max child layer offset (+0.09). Fixed planes: background 0, overlay 100, top overlay 110.
+  - Layer PNGs load via synchronous `SceneLayerLoader` (`SceneLayerAsset`) so dimensions are known before slicing; changed its `RenderAssetUsages` from `MAIN_WORLD` to `default()` because render-world usage is required for GPU upload (MAIN_WORLD-only made the level background invisible). Cloned images are added to `Assets<Image>` and handles retained in `ActiveWorldLevel`.
+  - Bridge railings exported as exact pixel copies of background pixels (RGBA, alpha mask only) so compositing over the untouched background is seamless; no inpainting required. Masks were initially too generous around posts/beams and covered surrounding deck/snow/water; retraced tightly around post/rail/baluster silhouettes, preserving the gaps between rails so wolves/players are not painted over by background chunks. Only the near railing occludes the deck; far railing sorts per ground line; east-bank approach stays in front of the near rail.
+  - Combat FX (swing arc, parry ward, hit sparks, arrows/spells) now derive z from `y_sort_z` instead of fixed 3.3–5.4 so railing layers can occlude them; cursor reticle and bow charge bar moved to `SCENE_TOP_OVERLAY_Z = 110` as UI-like markers.
+- **Files changed**: `src/world/level.rs`; `src/world/mod.rs`; `src/player/attack.rs`; `assets/levels/intro.ron`; added `assets/levels/hearthstead_crossing_fg_bridge_far.png` and `assets/levels/hearthstead_crossing_fg_bridge_near.png`; `README.md`; `AGENTS.md`.
+- **Verification**: `cargo test` → 44 passed, 0 failed (includes layered schema validation, ground-line interpolation/sorting, intro level deck-vs-bank layer ordering and layer cleanup on transition); `cargo clippy --all-targets` clean; visually checked in-game screenshot plus Python composites of cutouts over green/simulated characters.
+- **Caveats / follow-ups**: Foreground masks are hand-traced from the 1152×864 background; generator script lives only at `/tmp/opencode/make_fg2.py` (not committed). Future occluders with branching silhouettes need either separate `GroundLine` layers or a more automated matte/depth-map pipeline. Ground-line baselines approximate the post bases (near: (1040,1150)→(1498.3,915); far: (850,1041.7)→(1308.3,811.7) in world_size coords). The concurrent rustfmt/clippy config + unexpected lint fixes in other files were not part of this task.
+
+### 2026-12-25 — Realistic art pass: 8-direction hero, 15 clothing layers, 4 painted props
+
+- **Decisions**
+  - Replaced the flat/cartoon placeholder hero with a hand-painted 18×8 unarmed base atlas; built each row from a 4×3 loco grid (idle/walk/run) and a 3×2 action grid (attack/interact/hurt) generated in the target style.
+  - Normalized frames per row: loco scale from idle median height → 204 px; action scale from interact median height → 198 px (256 px cell); baseline snapped to y ≈ 227, bbox center x ≈ 128; added a soft elliptical contact shadow in the base sheet only.
+  - Woad tattoo placed on the viewer's right side of the face for Down/DownLeft/DownRight and shown on the cheek in both Left and Right profiles, following the explicit art spec (Right profile technically shows his right side, but the spec requires the woad visible there).
+  - Generated base anim grids plus 4 complete outfits (`head_helm`, `head_hood`, `outer_frostfur`, `outer_crimson`) with `github-copilot/gpt-image-2.5-flare` at 4K; when that provider hit its monthly quota, completed the remaining item×direction edits with `openrouter/openai/gpt-image-2.6-flare` (1536×768 output = 256 px per cell, still pixel-locked after per-cell alignment).
+  - Clothing layers were extracted from edited 18-frame contact sheets via diff + palette-cue + semantic zone masks (`base`, `mid`, `outer`, `trousers`, `shoes`, `gloves`, `head/hood/scarf` modes) so upper layers leave openings transparent, don't claim lower-layer regions, and stay aligned to the base atlas pixel-for-pixel.
+  - Back-view outer coats force full torso coverage (no "opening" on back rows); `head_helm` back rows have no nasal guard; `head_hood` back rows use a shoulder pelt zone, and a post-extraction fur-cap patch covers base hair tufts above the pelt on `Up/UpLeft/UpRight`.
+  - Regenerated all four prop assets in the realistic painted style: `outfit_stand` (512×512), `snow_crates_barrels`, `weapons_chest`, `clothing_chest` (1024×512, two frames). Frame pairs share a baseline; chest pairs share one scale factor so open/closed bodies match; crate and barrel are scaled independently to fit.
+  - Added the mandatory "update AGENTS.md on every decision/edit" rule, the Project Snapshot, and this Decision & Change Log at the top of `AGENTS.md` (on user request), keeping the existing Rust-skills index below untouched.
+- **Files changed**: `AGENTS.md`; `assets/player/spritesheet.png`; all 15 files in `assets/player/clothing/`; `assets/props/{outfit_stand,snow_crates_barrels,weapons_chest,clothing_chest}.png`.
+- **Verification**: all 19 PNGs checked for exact dimensions and RGBA mode; base frames measured (feet bottom y=227, center x=127–128, max width ≤ 238 px); reviewed every clothing item across all 8 directions plus 4 full 7-layer outfits across all frames; `cargo test` → 44 passed, 0 failed.
+- **Caveats / follow-ups**: `assets/player/clothing/head_hood.png` final fur-cap patch was left uncommitted at handoff (earlier passes were committed externally in `9d69c5f` / `0be4d57`). `README.md` still describes the art suite as "18×4 layered hero" / cel-shaded storybook — stale, update when next touching docs. The Python extraction/generation pipeline was kept in `/tmp/opencode/pipeline` and is not versioned; recreate or move it into the repo if asset iteration resumes.
+
+---
+
 # Rust Skills
 
 268 rules across 26 categories for idiomatic, safe, and fast Rust. Current for Rust 1.100 (2024 edition). This file is the index; each rule lives in `rules/<id>.md` next to it.
