@@ -1121,16 +1121,16 @@ mod tests {
 
         assert_eq!(read_png_dims("tiles/frostland_exterior.png"), (1024, 1024));
         assert_eq!(read_png_dims("tiles/viking_interior.png"), (1024, 1024));
-        assert_eq!(read_png_dims("player/spritesheet.png"), (2304, 512));
-        assert_eq!(read_png_dims("player/sword.png"), (128, 128));
-        assert_eq!(read_png_dims("enemies/frost_wolf.png"), (384, 512));
+        assert_eq!(read_png_dims("player/spritesheet.png"), (4608, 1024));
+        assert_eq!(read_png_dims("player/sword.png"), (512, 512));
+        assert_eq!(read_png_dims("enemies/frost_wolf.png"), (1536, 2048));
 
         let reg = ItemRegistry::load_default();
         for item in reg.all_ids() {
             let def = reg.get(item).unwrap();
-            assert_eq!(read_png_dims(&def.icon), (128, 128));
+            assert_eq!(read_png_dims(&def.icon), (512, 512));
             if let Some(sheet) = def.sheet_path() {
-                assert_eq!(read_png_dims(sheet), (2304, 512));
+                assert_eq!(read_png_dims(sheet), (4608, 1024));
             }
         }
         for npc in [
@@ -1139,17 +1139,17 @@ mod tests {
             "npcs/scout_freya.png",
             "npcs/healer_maeve.png",
         ] {
-            assert_eq!(read_png_dims(npc), (128, 128));
+            assert_eq!(read_png_dims(npc), (512, 512));
         }
         for (path, expected) in [
-            ("props/weapons_chest.png", (256, 128)),
-            ("props/clothing_chest.png", (256, 128)),
-            ("props/brazier_sheet.png", (384, 128)),
-            ("props/weapon_rack.png", (128, 128)),
-            ("props/outfit_stand.png", (128, 128)),
-            ("props/training_dummy.png", (128, 128)),
-            ("props/ice_crystals.png", (256, 128)),
-            ("props/snow_crates_barrels.png", (256, 128)),
+            ("props/weapons_chest.png", (1024, 512)),
+            ("props/clothing_chest.png", (1024, 512)),
+            ("props/brazier_sheet.png", (1536, 512)),
+            ("props/weapon_rack.png", (512, 512)),
+            ("props/outfit_stand.png", (512, 512)),
+            ("props/training_dummy.png", (512, 512)),
+            ("props/ice_crystals.png", (1024, 512)),
+            ("props/snow_crates_barrels.png", (1024, 512)),
         ] {
             assert_eq!(read_png_dims(path), expected, "unexpected dims for {path}");
         }

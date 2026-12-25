@@ -10,7 +10,7 @@ use inventory::InventoryPlugin;
 use player::PlayerPlugin;
 use quest::QuestPlugin;
 use std::ffi::OsString;
-use world::WorldPlugin;
+use world::{FrostShaderPlugin, WorldPlugin};
 
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
 enum GameLevel {
@@ -68,7 +68,14 @@ fn main() {
     App::new()
         .insert_resource(level)
         .add_plugins(DefaultPlugins.set(ImagePlugin::default_linear()))
-        .add_plugins((PlayerPlugin, InventoryPlugin, AbilityPlugin, QuestPlugin, WorldPlugin))
+        .add_plugins((
+            PlayerPlugin,
+            InventoryPlugin,
+            AbilityPlugin,
+            QuestPlugin,
+            WorldPlugin,
+            FrostShaderPlugin,
+        ))
         .add_systems(Startup, setup_camera)
         .add_systems(Update, exit_on_escape)
         .run();

@@ -4,25 +4,26 @@ mod movement;
 use std::collections::HashMap;
 use std::time::Duration;
 
+use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 
-use crate::inventory::{ClothingSlot, ItemId, ItemRegistry, Inventory};
+use crate::inventory::{ClothingSlot, Inventory, ItemId, ItemRegistry};
+use crate::world::{LevelWalkability, YSorted};
 use crate::GameLevel;
 
 pub(crate) use attack::{
     apply_damage_to_target, attack, direction_from_vec, handle_parry_and_bow, spawn_hit_effect,
     spawn_projectile, update_cursor_world_pos, update_projectiles, update_target_reticle,
-    vec_from_direction, Attackable, CombatState, CursorWorldPos, HoveredEnemy, ProjectileKind,
-    TrainingDummy,
+    vec_from_direction, Attackable, CombatState, CursorWorldPos, HoveredEnemy, PlayerProjectile,
+    ProjectileKind, TrainingDummy,
 };
-#[cfg(test)]
-pub(crate) use attack::PlayerProjectile;
 pub(crate) use movement::move_player;
 
 pub const HERO_NAME: &str = "Cassian";
 pub const HERO_ATLAS_COLUMNS: u32 = 18;
 pub const HERO_ATLAS_ROWS: u32 = 4;
-pub const HERO_FRAME_SIZE: u32 = 128;
+pub const HERO_FRAME_SIZE: u32 = 256;
 
 #[derive(Debug, PartialEq)]
 pub enum Health {
@@ -63,17 +64,54 @@ pub enum PlayerStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
     Down,
+    DownLeft,
     Left,
-    Right,
+    UpLeft,
     Up,
+    UpRight,
+    Right,
+    DownRight,
 }
 
 impl Direction {
+    pub(crate) fn from_vec(v: Vec2) -> Self {
+        if v.length_squared() <= 1e-6 {
+            return Self::Down;
+        }
+        let angle = v.y.atan2(v.x);
+        let sector = (angle / std::f32::consts::FRAC_PI_4).round() as i32;
+        match sector.rem_euclid(8) {
+            0 => Self::Right,
+            1 => Self::UpRight,
+            2 => Self::Up,
+            3 => Self::UpLeft,
+            4 => Self::Left,
+            5 => Self::DownLeft,
+            6 => Self::Down,
+            7 => Self::DownRight,
+            _ => Self::Down,
+        }
+    }
+
+    pub(crate) fn as_vec(self) -> Vec2 {
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        match self {
+            Self::Down => Vec2::new(0.0, -1.0),
+            Self::DownLeft => Vec2::new(-d, -d),
+            Self::Left => Vec2::new(-1.0, 0.0),
+            Self::UpLeft => Vec2::new(-d, d),
+            Self::Up => Vec2::new(0.0, 1.0),
+            Self::UpRight => Vec2::new(d, d),
+            Self::Right => Vec2::new(1.0, 0.0),
+            Self::DownRight => Vec2::new(d, -d),
+        }
+    }
+
     const fn atlas_row(self) -> usize {
         match self {
             Self::Down => 0,
-            Self::Left => 1,
-            Self::Right => 2,
+            Self::Left | Self::DownLeft | Self::UpLeft => 1,
+            Self::Right | Self::DownRight | Self::UpRight => 2,
             Self::Up => 3,
         }
     }
@@ -338,14 +376,68 @@ pub(crate) fn sync_clothing_layers(
     }
 }
 
+fn camera_zoom(
+    mut wheel: MessageReader<MouseWheel>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mut projections: Query<&mut Projection, With<Camera2d>>,
+) {
+    let mut delta = 0.0_f32;
+    for ev in wheel.read() {
+        delta -= ev.y * 0.08;
+    }
+    if keyboard.pressed(KeyCode::BracketLeft) {
+        delta += 0.02;
+    }
+    if keyboard.pressed(KeyCode::BracketRight) {
+        delta -= 0.02;
+    }
+    if delta == 0.0 {
+        return;
+    }
+    for mut proj in &mut projections {
+        if let Projection::Orthographic(ortho) = &mut *proj {
+            ortho.scale = (ortho.scale + delta).clamp(0.55, 1.35);
+        }
+    }
+}
+
 fn follow_player(
     player: Query<&Transform, With<Player>>,
-    mut camera: Query<&mut Transform, (With<Camera2d>, Without<Player>)>,
+    walkability: Option<Res<LevelWalkability>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut camera: Query<(&mut Transform, Option<&Projection>), (With<Camera2d>, Without<Player>)>,
 ) {
-    if let (Ok(player), Ok(mut camera)) = (player.single(), camera.single_mut()) {
-        camera.translation.x = player.translation.x;
-        camera.translation.y = player.translation.y;
+    let (Ok(player), Ok((mut camera, projection))) = (player.single(), camera.single_mut()) else {
+        return;
+    };
+    let mut target_x = player.translation.x;
+    let mut target_y = player.translation.y;
+
+    if let (Some(map), Ok(window)) = (walkability, windows.single()) {
+        let scale = projection
+            .and_then(|p| match p {
+                Projection::Orthographic(o) => Some(o.scale),
+                _ => None,
+            })
+            .unwrap_or(1.0);
+        let half_view = Vec2::new(window.width() * 0.5 * scale, window.height() * 0.5 * scale);
+        let bounds = map.world_bounds() * 0.5;
+        if bounds.x > half_view.x {
+            let max_x = bounds.x - half_view.x;
+            target_x = target_x.clamp(-max_x, max_x);
+        } else {
+            target_x = 0.0;
+        }
+        if bounds.y > half_view.y {
+            let max_y = bounds.y - half_view.y;
+            target_y = target_y.clamp(-max_y, max_y);
+        } else {
+            target_y = 0.0;
+        }
     }
+
+    camera.translation.x = target_x;
+    camera.translation.y = target_y;
 }
 
 fn setup(
@@ -395,6 +487,7 @@ fn setup(
                 )
             },
             Transform::from_xyz(0.0, 0.0, 2.0),
+            YSorted { foot_offset: 32.0 },
             player,
             CombatState::default(),
             inventory.clone(),
@@ -472,6 +565,7 @@ impl Plugin for PlayerPlugin {
                     handle_parry_and_bow,
                     attack,
                     update_projectiles,
+                    camera_zoom,
                     follow_player,
                     update_target_reticle,
                     player_animations,
@@ -689,10 +783,86 @@ mod tests {
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyW);
         app.update();
-        assert_eq!(
-            app.world().get::<Transform>(camera).unwrap().translation,
-            Vec3::new(26.0, -12.0, 1000.0)
+        let d = 8.0 * std::f32::consts::FRAC_1_SQRT_2;
+        let cam = app.world().get::<Transform>(camera).unwrap().translation;
+        assert!((cam.x - (18.0 + d)).abs() < 1e-3);
+        assert!((cam.y - (-20.0 + d)).abs() < 1e-3);
+        assert_eq!(cam.z, 1000.0);
+    }
+
+    #[test]
+    fn eight_direction_movement_normalizes_diagonals_and_slides_along_angled_edges() {
+        for dir in [
+            Direction::Down,
+            Direction::DownLeft,
+            Direction::Left,
+            Direction::UpLeft,
+            Direction::Up,
+            Direction::UpRight,
+            Direction::Right,
+            Direction::DownRight,
+        ] {
+            let v = dir.as_vec();
+            assert!((v.length() - 1.0).abs() < 1e-4);
+            assert_eq!(Direction::from_vec(v), dir);
+        }
+
+        let w = 200u32;
+        let h = 200u32;
+        let mut walkable = vec![false; (w * h) as usize];
+        for ty in 0..h {
+            for tx in 0..w {
+                let wx = tx as f32 - 100.0;
+                let wy = ty as f32 - 100.0;
+                walkable[(ty * w + tx) as usize] = wx + wy <= 32.0;
+            }
+        }
+        let map = LevelWalkability {
+            width: w,
+            height: h,
+            tile_w: 1.0,
+            tile_h: 1.0,
+            walkable,
+        };
+
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(map)
+            .add_systems(Update, movement::move_player);
+        let entity = app
+            .world_mut()
+            .spawn((player(), Transform::from_xyz(0.0, 0.0, 2.0)))
+            .id();
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyD);
+        app.update();
+        let p = app.world().get::<Player>(entity).unwrap();
+        assert_eq!(p.direction, Direction::UpRight);
+        let t = app.world().get::<Transform>(entity).unwrap().translation;
+        let dist = t.truncate().length();
+        assert!((dist - 8.0).abs() < 1e-2, "diagonal speed should match cardinal 8.0, got {dist}");
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyW);
+        let before = t.truncate();
+        for _ in 0..4 {
+            app.update();
+        }
+        let after = app.world().get::<Transform>(entity).unwrap().translation.truncate();
+        assert!(
+            after.distance(before) > 1.0,
+            "expected player to glide along diagonal shore (before={before}, after={after})"
         );
+        assert!(app
+            .world()
+            .resource::<LevelWalkability>()
+            .is_footprint_walkable(after));
     }
 
     #[test]

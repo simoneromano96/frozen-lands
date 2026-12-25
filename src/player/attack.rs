@@ -111,32 +111,17 @@ pub(crate) struct TargetReticle;
 pub(crate) struct BowChargeBar;
 
 pub(crate) fn direction_from_vec(v: Vec2) -> Direction {
-    if v.x.abs() >= v.y.abs() {
-        if v.x >= 0.0 {
-            Direction::Right
-        } else {
-            Direction::Left
-        }
-    } else if v.y >= 0.0 {
-        Direction::Up
-    } else {
-        Direction::Down
-    }
+    Direction::from_vec(v)
 }
 
 pub(crate) fn vec_from_direction(d: Direction) -> Vec2 {
-    match d {
-        Direction::Down => Vec2::NEG_Y,
-        Direction::Left => Vec2::NEG_X,
-        Direction::Right => Vec2::X,
-        Direction::Up => Vec2::Y,
-    }
+    d.as_vec()
 }
 
 pub(crate) fn spawn_hit_effect(commands: &mut Commands, position: Vec2, color: Color) {
     commands.spawn((
         Sprite::from_color(Color::srgba(1.0, 0.98, 0.82, 0.95), Vec2::splat(18.0)),
-        Transform::from_xyz(position.x, position.y, 4.0),
+        Transform::from_xyz(position.x, position.y, 5.3),
         HitSpark {
             timer: Timer::from_seconds(0.18, TimerMode::Once),
             velocity: Vec2::ZERO,
@@ -148,7 +133,7 @@ pub(crate) fn spawn_hit_effect(commands: &mut Commands, position: Vec2, color: C
         let angle = std::f32::consts::TAU * index as f32 / 8.0;
         commands.spawn((
             Sprite::from_color(color, Vec2::new(4.0, 11.0)),
-            Transform::from_xyz(position.x, position.y, 4.0)
+            Transform::from_xyz(position.x, position.y, 5.3)
                 .with_rotation(Quat::from_rotation_z(angle)),
             HitSpark {
                 timer: Timer::from_seconds(0.24, TimerMode::Once),
@@ -183,7 +168,7 @@ pub(crate) fn spawn_projectile(
     };
     commands.spawn((
         Sprite::from_color(color, size),
-        Transform::from_xyz(origin.x + dir.x * 20.0, origin.y + dir.y * 20.0, 3.2)
+        Transform::from_xyz(origin.x + dir.x * 20.0, origin.y + dir.y * 20.0, 5.1)
             .with_rotation(Quat::from_rotation_z(angle)),
         PlayerProjectile {
             kind,
@@ -254,7 +239,7 @@ pub(crate) fn setup_combat_visuals(mut commands: Commands) {
     commands.spawn((
         BowChargeBar,
         Sprite::from_color(Color::srgba(0.58, 0.90, 1.0, 0.92), Vec2::new(48.0, 6.0)),
-        Transform::from_xyz(0.0, 0.0, 3.8),
+        Transform::from_xyz(0.0, 0.0, 5.4),
         Visibility::Hidden,
     ));
 }
@@ -539,7 +524,7 @@ pub(crate) fn attack(
     };
     commands.spawn((
         sprite,
-        Transform::from_xyz(position.x, position.y, 3.0).with_rotation(Quat::from_rotation_z(
+        Transform::from_xyz(position.x, position.y, 5.0).with_rotation(Quat::from_rotation_z(
             facing_angle - std::f32::consts::FRAC_PI_4 - half_arc,
         )),
         AttackEffect {
@@ -635,7 +620,7 @@ pub(crate) fn update_target_reticle(
         if let Ok((player_tf, combat)) = players.single() {
             if combat.bow_drawing {
                 let p = player_tf.translation.truncate();
-                tf.translation = Vec3::new(p.x, p.y + 44.0, 3.8);
+                tf.translation = Vec3::new(p.x, p.y + 44.0, 5.4);
                 sprite.custom_size = Some(Vec2::new(8.0 + 44.0 * combat.bow_charge, 6.0));
                 sprite.color = if combat.bow_charge >= 0.98 {
                     Color::srgba(1.0, 0.88, 0.36, 0.96)
@@ -675,7 +660,7 @@ pub(super) fn expire_effects(
         let swing = (progress - 0.5) * effect.swing_arc;
         let facing_angle = effect.direction.y.atan2(effect.direction.x);
         let offset = Vec2::from_angle(facing_angle + swing) * (22.0 + 10.0 * progress);
-        transform.translation = (effect.origin + offset).extend(3.0);
+        transform.translation = (effect.origin + offset).extend(5.0);
         transform.rotation =
             Quat::from_rotation_z(facing_angle - std::f32::consts::FRAC_PI_4 + swing);
         let scale = 0.85 + (1.0 - (progress * 2.0 - 1.0).abs()) * 0.3;
@@ -690,7 +675,7 @@ pub(super) fn expire_effects(
         let finished = parry.timer.tick(time.delta()).just_finished();
         let progress = parry.timer.fraction();
         if let Some(p) = player_pos {
-            transform.translation = (p + parry.direction * 26.0).extend(3.3);
+            transform.translation = (p + parry.direction * 26.0).extend(5.2);
         }
         sprite.color = Color::srgba(1.0, 0.90, 0.46, (1.0 - progress) * 0.82);
         if finished {

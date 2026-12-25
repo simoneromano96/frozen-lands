@@ -274,7 +274,7 @@ mod tests {
                 .resource::<Assets<TextureAtlasLayout>>()
                 .get(&atlas.layout)
                 .unwrap();
-            assert_eq!(layout.textures[1].min, UVec2::new(128, 0));
+            assert_eq!(layout.textures[1].min, UVec2::new(512, 0));
             assert!(transform.translation.truncate().length() > ATTACK_RANGE);
         }
 

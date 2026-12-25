@@ -14,13 +14,22 @@ use crate::{
 };
 
 #[derive(Clone, Debug, Deserialize)]
+pub(crate) struct PaintedScene {
+    pub background: String,
+    pub walkmask: String,
+    #[serde(default)]
+    pub foreground: Option<String>,
+    pub world_size: [f32; 2],
+}
+
+#[derive(Clone, Debug, Deserialize)]
 pub(crate) struct LevelConnection {
     pub id: String,
     pub label: String,
-    pub x: u32,
-    pub y: u32,
+    pub x: f32,
+    pub y: f32,
     pub target_level: String,
-    pub target_spawn: [u32; 2],
+    pub target_spawn: [f32; 2],
     #[serde(default)]
     pub auto_enter: bool,
 }
@@ -31,8 +40,8 @@ pub(crate) struct NpcDefinition {
     pub name: String,
     pub role: String,
     pub appearance: NpcAppearance,
-    pub x: u32,
-    pub y: u32,
+    pub x: f32,
+    pub y: f32,
     #[serde(default)]
     pub greeting: Vec<String>,
     #[serde(default)]
@@ -46,13 +55,18 @@ pub(crate) struct LevelDefinition {
     #[serde(default)]
     pub metadata: BTreeMap<String, String>,
     #[serde(default)]
+    pub scene: Option<PaintedScene>,
+    #[serde(default)]
     pub tilesets: Vec<String>,
     #[serde(default)]
     pub item_packs: Vec<String>,
     #[serde(default)]
     pub starter_items: Option<Vec<ItemId>>,
+    #[serde(default)]
     pub size: [u32; 2],
+    #[serde(default)]
     pub tile_size: [u32; 2],
+    #[serde(default)]
     pub layers: Vec<TileLayer>,
     #[serde(default)]
     pub entities: Vec<LevelEntity>,
@@ -65,82 +79,129 @@ pub(crate) struct LevelDefinition {
 }
 
 impl LevelDefinition {
-    pub(crate) fn validate(&self) -> Result<(), io::Error> {
-        let (width, height) = (self.size[0], self.size[1]);
-        if width == 0 || height == 0 || width > 128 || height > 128 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "level size must be between 1 and 128 tiles per axis",
-            ));
+    /// Convert level-authored coordinates into centered Bevy 2D world coordinates.
+    /// - For painted scenes: top-left image pixels `(x, y)` inside `world_size`.
+    /// - For legacy tilemaps: tile coordinates `(x, y)` inside `size × tile_size`.
+    pub(crate) fn point_to_world(&self, x: f32, y: f32) -> Vec2 {
+        if let Some(scene) = &self.scene {
+            Vec2::new(x - scene.world_size[0] * 0.5, scene.world_size[1] * 0.5 - y)
+        } else {
+            Vec2::new(
+                (x + 0.5 - self.size[0] as f32 * 0.5) * self.tile_size[0] as f32,
+                (y + 0.5 - self.size[1] as f32 * 0.5) * self.tile_size[1] as f32,
+            )
         }
-        if self.tile_size[0] == 0
-            || self.tile_size[1] == 0
-            || self.tile_size[0] > 1024
-            || self.tile_size[1] > 1024
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "tile dimensions must be between 1 and 1024 pixels",
-            ));
-        }
-        if self.layers.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "level must contain at least one tile layer",
-            ));
-        }
+    }
 
-        let mut names = HashSet::new();
-        for layer in &self.layers {
-            let has_source = layer
-                .tileset
-                .as_deref()
-                .is_some_and(|s| !s.trim().is_empty())
-                || layer
-                    .texture
-                    .as_deref()
-                    .is_some_and(|s| !s.trim().is_empty());
-            if layer.name.trim().is_empty()
-                || !has_source
-                || !layer.depth.is_finite()
-                || !names.insert(&layer.name)
+    fn in_bounds(&self, x: f32, y: f32) -> bool {
+        if !x.is_finite() || !y.is_finite() || x < 0.0 || y < 0.0 {
+            return false;
+        }
+        if let Some(scene) = &self.scene {
+            x <= scene.world_size[0] && y <= scene.world_size[1]
+        } else {
+            x < self.size[0] as f32 && y < self.size[1] as f32
+        }
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), io::Error> {
+        if let Some(scene) = &self.scene {
+            if scene.background.trim().is_empty() || scene.walkmask.trim().is_empty() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "painted scene requires non-empty background and walkmask paths",
+                ));
+            }
+            if scene.foreground.as_deref().is_some_and(|p| p.trim().is_empty()) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "painted scene foreground path cannot be empty",
+                ));
+            }
+            let (ww, wh) = (scene.world_size[0], scene.world_size[1]);
+            if !ww.is_finite() || !wh.is_finite() || ww <= 0.0 || wh <= 0.0 || ww > 16384.0 || wh > 16384.0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "painted scene world_size must be finite and within (0, 16384]",
+                ));
+            }
+        } else {
+            let (width, height) = (self.size[0], self.size[1]);
+            if width == 0 || height == 0 || width > 128 || height > 128 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "level size must be between 1 and 128 tiles per axis",
+                ));
+            }
+            if self.tile_size[0] == 0
+                || self.tile_size[1] == 0
+                || self.tile_size[0] > 1024
+                || self.tile_size[1] > 1024
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "tile layers need unique names, a tileset or texture path, and a finite depth",
+                    "tile dimensions must be between 1 and 1024 pixels",
                 ));
             }
-            if layer.tiles.len() > (width * height) as usize {
+            if self.layers.is_empty() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("tile layer '{}' contains too many placements", layer.name),
+                    "level must define either a painted scene or at least one tile layer",
                 ));
             }
-            if layer.fills.iter().any(|fill| {
-                fill.width == 0
-                    || fill.height == 0
-                    || fill.x.saturating_add(fill.width) > width
-                    || fill.y.saturating_add(fill.height) > height
-                    || (fill.index.is_none() && fill.tile.is_none())
-            }) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "tile fill in '{}' is empty, missing tile/index, or outside level bounds",
-                        layer.name
-                    ),
-                ));
-            }
-            if layer.tiles.iter().any(|tile| {
-                tile.x >= width || tile.y >= height || (tile.index.is_none() && tile.tile.is_none())
-            }) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "tile placement in '{}' is missing tile/index or outside level bounds",
-                        layer.name
-                    ),
-                ));
+
+            let mut names = HashSet::new();
+            for layer in &self.layers {
+                let has_source = layer
+                    .tileset
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty())
+                    || layer
+                        .texture
+                        .as_deref()
+                        .is_some_and(|s| !s.trim().is_empty());
+                if layer.name.trim().is_empty()
+                    || !has_source
+                    || !layer.depth.is_finite()
+                    || !names.insert(&layer.name)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "tile layers need unique names, a tileset or texture path, and a finite depth",
+                    ));
+                }
+                if layer.tiles.len() > (width * height) as usize {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("tile layer '{}' contains too many placements", layer.name),
+                    ));
+                }
+                if layer.fills.iter().any(|fill| {
+                    fill.width == 0
+                        || fill.height == 0
+                        || fill.x.saturating_add(fill.width) > width
+                        || fill.y.saturating_add(fill.height) > height
+                        || (fill.index.is_none() && fill.tile.is_none())
+                }) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "tile fill in '{}' is empty, missing tile/index, or outside level bounds",
+                            layer.name
+                        ),
+                    ));
+                }
+                if layer.tiles.iter().any(|tile| {
+                    tile.x >= width || tile.y >= height || (tile.index.is_none() && tile.tile.is_none())
+                }) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "tile placement in '{}' is missing tile/index or outside level bounds",
+                            layer.name
+                        ),
+                    ));
+                }
             }
         }
 
@@ -158,7 +219,7 @@ impl LevelDefinition {
         if self
             .entities
             .iter()
-            .any(|entity| entity.x >= width || entity.y >= height)
+            .any(|entity| !self.in_bounds(entity.x, entity.y))
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -170,8 +231,7 @@ impl LevelDefinition {
         for conn in &self.connections {
             if conn.id.trim().is_empty()
                 || conn.target_level.trim().is_empty()
-                || conn.x >= width
-                || conn.y >= height
+                || !self.in_bounds(conn.x, conn.y)
                 || !conn_ids.insert(&conn.id)
             {
                 return Err(io::Error::new(
@@ -184,8 +244,7 @@ impl LevelDefinition {
         let mut npc_ids = HashSet::new();
         for npc in &self.npcs {
             if npc.id.trim().is_empty()
-                || npc.x >= width
-                || npc.y >= height
+                || !self.in_bounds(npc.x, npc.y)
                 || !npc_ids.insert(&npc.id)
             {
                 return Err(io::Error::new(
@@ -321,8 +380,8 @@ pub(crate) struct TilePlacement {
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct LevelEntity {
     pub kind: EntityKind,
-    pub x: u32,
-    pub y: u32,
+    pub x: f32,
+    pub y: f32,
     #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]
@@ -482,5 +541,45 @@ mod tests {
             def.validate_against_catalog(&registry)
                 .expect("shipped level must resolve against core registry");
         }
+    }
+
+    #[test]
+    fn validates_painted_scene_and_preserves_legacy_tilemap_levels() {
+        let painted = r#"(
+            title: "Painted Crossing",
+            introduction: "Test",
+            scene: Some((
+                background: "levels/bg.png",
+                walkmask: "levels/walk.png",
+                world_size: (1920.0, 1440.0),
+            )),
+            entities: [(kind: PlayerSpawn, x: 400.0, y: 600.0)],
+            connections: [(id: "door", label: "Enter", x: 300.0, y: 400.0, target_level: "levels/in.ron", target_spawn: (500.0, 700.0))],
+        )"#;
+        let def = parse_level(painted.as_bytes()).unwrap();
+        assert_eq!(def.point_to_world(960.0, 720.0), Vec2::ZERO);
+        assert_eq!(def.point_to_world(0.0, 0.0), Vec2::new(-960.0, 720.0));
+
+        let bad_painted = r#"(
+            title: "Bad Painted",
+            introduction: "",
+            scene: Some((
+                background: "levels/bg.png",
+                walkmask: "levels/walk.png",
+                world_size: (800.0, 600.0),
+            )),
+            entities: [(kind: PlayerSpawn, x: 900.0, y: 100.0)],
+        )"#;
+        assert!(parse_level(bad_painted.as_bytes()).is_err());
+
+        let legacy = r#"(
+            title: "Legacy Tilemap",
+            introduction: "",
+            size: (4, 4),
+            tile_size: (64, 64),
+            layers: [(name: "g", texture: Some("tiles/frostland_exterior.png"), depth: 0.0, tiles: [(x: 1, y: 2, index: Some(0))])],
+            entities: [(kind: PlayerSpawn, x: 1, y: 2)],
+        )"#;
+        assert!(parse_level(legacy.as_bytes()).is_ok());
     }
 }

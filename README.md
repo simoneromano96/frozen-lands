@@ -15,7 +15,8 @@ native dependencies listed in its [Linux setup guide](https://github.com/bevyeng
 
 ## Controls
 
-- **WASD**: Move (respects walkable tiles from `.tileset.ron` metadata)
+- **WASD**: Move in 8 directions (normalized diagonal speed, smooth sliding against pixel walkability masks or `.tileset.ron` collision)
+- **Mouse Wheel / `[` `]`**: Zoom camera in and out smoothly
 - **Left Shift**: Run (while moving)
 - **Left Click**: Attack toward the cursor (melee hits require pointing the cursor on an enemy within reach; bows fire arrows toward the cursor)
 - **Right Click**:
@@ -36,7 +37,8 @@ native dependencies listed in its [Linux setup guide](https://github.com/bevyeng
   - **Hearthstead Crossing** (`assets/levels/intro.ron`): Snowbound Viking outpost, timber bridge across the frozen river, Azurine crystal shrine, frost wolves, Elder Astrid, and Scout Freya.
   - **Hearthstead Longhouse** (`assets/levels/longhouse_interior.ron`): Warm Viking interior hall with carved timber knotwork walls, central stone long-hearth, feasting table, wolf-pelt rug, forge alcove, Blacksmith Torvald, Healer Maeve (restores full health), and armory/wardrobe chests.
 - **NPCs, Dialogs & Quests**: Persistent `QuestJournal` with multi-line dialogs, overhead `!`/`?` NPC quest markers, a live quest tracker HUD, prerequisites, objectives (`TalkToNpc`, `DefeatWolves`, `LootChest`, `VisitLevel`), and automatic item rewards.
-- **Tileset Preloading & Metadata (`.tileset.ron`)**: Every RON level declares `tilesets` to preload before spawning. Each `.tileset.ron` file documents every tile's `index`, semantic `name`, `kind`, `walkable` collision flag, and `description`.
+- **Painted Scene Levels & Pixel Walkability Masks (Option B)**: Levels can declare a bespoke hand-painted background PNG (`scene.background`), a black-and-white walkability mask PNG (`scene.walkmask`), optional foreground occlusion overlay (`scene.foreground`), and continuous Y-sorting—while keeping full backwards compatibility with legacy `.tileset.ron` tilemap levels.
+- **Data-Driven Equipment (`.items.ron`)**: All weapons, shields, lanterns, and layered clothing live in `assets/items/equipment.items.ron`, backed by a validated `ItemRegistry` so custom levels can reference or extend gear without recompiling.
 - **9-Slot Paper-Doll Inventory & Dual-Hand System**:
   - Live layered preview of **Cassian** surrounded by **Helmet**, **Layer 1: Base**, **Layer 2: Mid**, **Layer 3: Outer** (parted lapels reveal inner layers!), **Trousers**, **Gloves**, **Shoes**, **Main Hand**, and **Off Hand**.
   - Supports **1H weapons + shield/lantern** and **two-handed weapons** (e.g., *Hearthfire Claymore* occupies both hands and compares against both equipped hand items together).
