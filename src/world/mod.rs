@@ -2,17 +2,77 @@ mod enemy;
 mod level;
 mod test_level;
 mod tilemap;
+mod tileset;
+
+use std::collections::HashMap;
 
 use bevy::asset::LoadState;
 use bevy::prelude::*;
 use bevy_ecs_tilemap::prelude::TilemapPlugin;
 
 use crate::{
-    inventory::{Chest, ChestKind, ClothingItem, ItemId, SwordVariant},
+    inventory::{Chest, ChestKind, ClothingItem, HandItem, ItemId},
     player::{Attackable, Player, TrainingDummy},
+    quest::{ActiveDialog, Npc, NpcQuestMarker, QuestJournal},
     GameLevel,
 };
 use level::{EntityKind, LevelDefinition, LevelDefinitionLoader};
+use tileset::{TilesetDefinition, TilesetDefinitionLoader};
+
+pub(crate) const PORTAL_INTERACT_RANGE: f32 = 76.0;
+const PLAYER_FOOTPRINT_RADIUS: f32 = 14.0;
+
+#[derive(Component)]
+pub(crate) struct LevelScoped;
+
+#[derive(Component, Debug, Clone)]
+pub(crate) struct LevelPortal {
+    pub label: String,
+    pub target_level: String,
+    pub target_spawn: [u32; 2],
+    pub auto_enter: bool,
+}
+
+#[derive(Resource, Debug, Clone)]
+pub(crate) struct LevelWalkability {
+    pub width: u32,
+    pub height: u32,
+    pub tile_w: f32,
+    pub tile_h: f32,
+    pub walkable: Vec<bool>,
+}
+
+impl LevelWalkability {
+    pub(crate) fn is_world_walkable(&self, world_pos: Vec2) -> bool {
+        let fx = world_pos.x / self.tile_w + self.width as f32 / 2.0;
+        let fy = world_pos.y / self.tile_h + self.height as f32 / 2.0;
+        if fx < 0.0 || fy < 0.0 || fx >= self.width as f32 || fy >= self.height as f32 {
+            return false;
+        }
+        let tx = fx.floor() as u32;
+        let ty = fy.floor() as u32;
+        self.walkable[(ty * self.width + tx) as usize]
+    }
+
+    pub(crate) fn is_footprint_walkable(&self, center: Vec2) -> bool {
+        let r = PLAYER_FOOTPRINT_RADIUS;
+        for off in [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(r, 0.0),
+            Vec2::new(-r, 0.0),
+            Vec2::new(0.0, r),
+            Vec2::new(0.0, -r),
+        ] {
+            if !self.is_world_walkable(center + off) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+#[derive(Resource)]
+struct PortalCooldown(Timer);
 
 pub(super) struct PropAssets {
     pub weapons_chest_image: Handle<Image>,
@@ -135,11 +195,39 @@ fn animate_training_dummies(
 struct PendingWorldLevel {
     definition: Handle<LevelDefinition>,
     path: String,
+    override_spawn: Option<[u32; 2]>,
+    tileset_handles: Vec<Handle<TilesetDefinition>>,
+    tilesets_requested: bool,
+}
+
+impl PendingWorldLevel {
+    fn new(
+        asset_server: &AssetServer,
+        path: String,
+        override_spawn: Option<[u32; 2]>,
+    ) -> Self {
+        Self {
+            definition: asset_server.load(path.clone()),
+            path,
+            override_spawn,
+            tileset_handles: Vec::new(),
+            tilesets_requested: false,
+        }
+    }
 }
 
 #[derive(Resource)]
 struct ActiveWorldLevel {
     _definition: Handle<LevelDefinition>,
+    _tilesets: Vec<Handle<TilesetDefinition>>,
+    _path: String,
+}
+
+fn tile_to_world(x: u32, y: u32, size: [u32; 2], tile_size: [u32; 2]) -> Vec2 {
+    Vec2::new(
+        (x as f32 + 0.5 - size[0] as f32 / 2.0) * tile_size[0] as f32,
+        (y as f32 + 0.5 - size[1] as f32 / 2.0) * tile_size[1] as f32,
+    )
 }
 
 fn setup(
@@ -150,15 +238,13 @@ fn setup(
 ) {
     match level.as_ref() {
         GameLevel::Ron(path) => {
-            commands.insert_resource(PendingWorldLevel {
-                definition: asset_server.load(path.clone()),
-                path: path.clone(),
-            });
+            commands.insert_resource(PendingWorldLevel::new(&asset_server, path.clone(), None));
         }
         GameLevel::Test => {
             let props = PropAssets::load(&asset_server, &mut layouts);
             test_level::prepare_level(
                 &mut commands,
+                asset_server.load("tiles/frostland_exterior.png"),
                 asset_server.load(enemy::WOLF_TEXTURE_PATH),
                 &mut layouts,
                 &props,
@@ -167,265 +253,488 @@ fn setup(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn setup_loaded_world(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     definitions: Res<Assets<LevelDefinition>>,
+    tileset_assets: Res<Assets<TilesetDefinition>>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
+    mut quest_journal: Option<ResMut<QuestJournal>>,
     mut player: Query<&mut Transform, With<Player>>,
-    pending: Option<Res<PendingWorldLevel>>,
+    pending: Option<ResMut<PendingWorldLevel>>,
 ) {
-    let Some(pending) = pending else {
+    let Some(mut pending) = pending else {
         return;
     };
 
-    if let Some(definition) = definitions.get(&pending.definition) {
-        info!(
-            "Loaded level '{}' from '{}' with metadata {:?}",
-            definition.title, pending.path, definition.metadata
-        );
-        tilemap::render_level(&mut commands, &asset_server, definition);
-        commands.spawn((
-            Text::new(format!("{}\n{}", definition.title, definition.introduction)),
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(12),
-                right: px(12),
-                max_width: px(420),
-                padding: UiRect::all(px(8)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
-        ));
-        let wolf_layout = definition
-            .entities
+    let Some(definition) = definitions.get(&pending.definition) else {
+        if let LoadState::Failed(error) = asset_server.load_state(pending.definition.id()) {
+            error!("Failed to load level '{}': {error}", pending.path);
+            commands.remove_resource::<PendingWorldLevel>();
+        }
+        return;
+    };
+
+    // Stage 2: preload all declared .tileset.ron manifests before spawning the world
+    if !pending.tilesets_requested {
+        pending.tilesets_requested = true;
+        pending.tileset_handles = definition
+            .tilesets
             .iter()
-            .any(|entity| matches!(entity.kind, EntityKind::Wolf))
-            .then(|| enemy::wolf_layout(&mut layouts));
-        let wolf_texture = wolf_layout
-            .as_ref()
-            .map(|_| asset_server.load(enemy::WOLF_TEXTURE_PATH));
-        let props = definition
-            .entities
-            .iter()
-            .any(|entity| {
-                !matches!(entity.kind, EntityKind::PlayerSpawn | EntityKind::Wolf)
-            })
-            .then(|| PropAssets::load(&asset_server, &mut layouts));
-        for entity in &definition.entities {
-            let position = Vec3::new(
-                (entity.x as f32 + 0.5 - definition.size[0] as f32 / 2.0)
-                    * definition.tile_size[0] as f32,
-                (entity.y as f32 + 0.5 - definition.size[1] as f32 / 2.0)
-                    * definition.tile_size[1] as f32,
-                0.0,
-            );
-            match entity.kind {
-                EntityKind::PlayerSpawn => match player.single_mut() {
-                    Ok(mut transform) => {
-                        transform.translation.x = position.x;
-                        transform.translation.y = position.y;
-                    }
-                    Err(error) => error!("Unable to place level player spawn: {error}"),
-                },
-                EntityKind::Wolf => match (&wolf_texture, &wolf_layout) {
-                    (Some(texture), Some(layout)) => enemy::spawn_wolf(
-                        &mut commands,
-                        texture.clone(),
-                        layout.clone(),
-                        position.x,
-                        position.y,
-                    ),
-                    _ => error!("Unable to initialize wolf entity from level data"),
-                },
-                EntityKind::CampsiteChest => {
-                    if let Some(props) = &props {
-                        commands.spawn((
-                            Sprite::from_atlas_image(
-                                props.weapons_chest_image.clone(),
-                                TextureAtlas {
-                                    layout: props.chest_layout.clone(),
-                                    index: 0,
-                                },
-                            ),
-                            Transform::from_xyz(position.x, position.y, 1.5),
-                            Chest {
-                                kind: ChestKind::Weapons,
-                                label: "Campsite Chest",
-                                contents: vec![
-                                    ItemId::Weapon(SwordVariant::EmberClaymore),
-                                    ItemId::Clothing(ClothingItem::CrimsonBearcloak),
-                                    ItemId::Clothing(ClothingItem::WolfpeltHood),
-                                    ItemId::Clothing(ClothingItem::ChainmailHauberk),
-                                    ItemId::Clothing(ClothingItem::RangerGreaves),
-                                    ItemId::Clothing(ClothingItem::IronshodBoots),
-                                ],
-                                opened: false,
+            .map(|p| asset_server.load(p.clone()))
+            .collect();
+        if !pending.tileset_handles.is_empty() {
+            return;
+        }
+    }
+
+    // Wait until every preloaded tileset manifest is ready
+    let mut loaded_tilesets = HashMap::new();
+    for handle in &pending.tileset_handles {
+        match tileset_assets.get(handle) {
+            Some(ts) => {
+                // Ensure the tileset texture begins loading immediately
+                let _ = asset_server.load::<Image>(&ts.texture);
+                loaded_tilesets.insert(ts.id.clone(), ts);
+            }
+            None => {
+                if let LoadState::Failed(error) = asset_server.load_state(handle.id()) {
+                    error!(
+                        "Failed to preload tileset for level '{}': {error}",
+                        pending.path
+                    );
+                    commands.remove_resource::<PendingWorldLevel>();
+                }
+                return;
+            }
+        }
+    }
+
+    info!(
+        "Loaded level '{}' ({}) meta={:?} with {} tileset(s), {} NPC(s), {} quest(s), {} connection(s)",
+        definition.title,
+        pending.path,
+        definition.metadata,
+        loaded_tilesets.len(),
+        definition.npcs.len(),
+        definition.quests.len(),
+        definition.connections.len()
+    );
+
+    let walkability = tilemap::render_level(&mut commands, &asset_server, definition, &loaded_tilesets);
+    commands.insert_resource(walkability);
+
+    // Level title banner (top-right)
+    commands.spawn((
+        Text::new(format!("{}\n{}", definition.title, definition.introduction)),
+        TextFont::from_font_size(13.0),
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(12),
+            right: px(12),
+            max_width: px(380),
+            padding: UiRect::all(px(8)),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(6)),
+            ..default()
+        },
+        BorderColor::all(Color::srgba(0.55, 0.76, 0.94, 0.5)),
+        BackgroundColor(Color::srgba(0.05, 0.08, 0.14, 0.80)),
+        LevelScoped,
+    ));
+
+    let wolf_layout = definition
+        .entities
+        .iter()
+        .any(|entity| matches!(entity.kind, EntityKind::Wolf))
+        .then(|| enemy::wolf_layout(&mut layouts));
+    let wolf_texture = wolf_layout
+        .as_ref()
+        .map(|_| asset_server.load(enemy::WOLF_TEXTURE_PATH));
+    let props = definition
+        .entities
+        .iter()
+        .any(|entity| !matches!(entity.kind, EntityKind::PlayerSpawn | EntityKind::Wolf))
+        .then(|| PropAssets::load(&asset_server, &mut layouts));
+
+    // Place player at portal override spawn if transitioning, else PlayerSpawn entity
+    let mut spawn_pos = None;
+    for entity in &definition.entities {
+        let pos = tile_to_world(entity.x, entity.y, definition.size, definition.tile_size);
+        match entity.kind {
+            EntityKind::PlayerSpawn => spawn_pos = Some(pos),
+            EntityKind::Wolf => {
+                if let (Some(texture), Some(layout)) = (&wolf_texture, &wolf_layout) {
+                    enemy::spawn_wolf(&mut commands, texture.clone(), layout.clone(), pos.x, pos.y);
+                }
+            }
+            EntityKind::CampsiteChest => {
+                if let Some(props) = &props {
+                    commands.spawn((
+                        Sprite::from_atlas_image(
+                            props.weapons_chest_image.clone(),
+                            TextureAtlas {
+                                layout: props.chest_layout.clone(),
+                                index: 0,
                             },
-                        ));
-                    }
+                        ),
+                        Transform::from_xyz(pos.x, pos.y, 1.5),
+                        Chest {
+                            kind: ChestKind::Weapons,
+                            label: "Campsite Chest".into(),
+                            contents: vec![
+                                ItemId::Hand(HandItem::VikingBeardedAxe),
+                                ItemId::Clothing(ClothingItem::WoolBaseShirt),
+                                ItemId::Clothing(ClothingItem::RangerGreaves),
+                            ],
+                            opened: false,
+                        },
+                        LevelScoped,
+                    ));
                 }
-                EntityKind::WeaponsChest => {
-                    if let Some(props) = &props {
-                        commands.spawn((
-                            Sprite::from_atlas_image(
-                                props.weapons_chest_image.clone(),
-                                TextureAtlas {
-                                    layout: props.chest_layout.clone(),
-                                    index: 0,
-                                },
-                            ),
-                            Transform::from_xyz(position.x, position.y, 1.5),
-                            Chest {
-                                kind: ChestKind::Weapons,
-                                label: "Weapons Chest",
-                                contents: vec![
-                                    ItemId::Weapon(SwordVariant::Frostbrand),
-                                    ItemId::Weapon(SwordVariant::EmberClaymore),
-                                ],
-                                opened: false,
+            }
+            EntityKind::HallArmoryChest => {
+                if let Some(props) = &props {
+                    commands.spawn((
+                        Sprite::from_atlas_image(
+                            props.weapons_chest_image.clone(),
+                            TextureAtlas {
+                                layout: props.chest_layout.clone(),
+                                index: 0,
                             },
-                        ));
-                    }
+                        ),
+                        Transform::from_xyz(pos.x, pos.y, 1.5),
+                        Chest {
+                            kind: ChestKind::Weapons,
+                            label: "Hall Armory Chest".into(),
+                            contents: vec![
+                                ItemId::Hand(HandItem::ValkyrieIronShield),
+                                ItemId::Hand(HandItem::FrostLantern),
+                                ItemId::Clothing(ClothingItem::NordicSpangenhelm),
+                            ],
+                            opened: false,
+                        },
+                        LevelScoped,
+                    ));
                 }
-                EntityKind::ClothingChest => {
-                    if let Some(props) = &props {
-                        commands.spawn((
-                            Sprite::from_atlas_image(
-                                props.clothing_chest_image.clone(),
-                                TextureAtlas {
-                                    layout: props.chest_layout.clone(),
-                                    index: 0,
-                                },
-                            ),
-                            Transform::from_xyz(position.x, position.y, 1.5),
-                            Chest {
-                                kind: ChestKind::Clothing,
-                                label: "Clothing Chest",
-                                contents: vec![
-                                    ItemId::Clothing(ClothingItem::FrostfurParka),
-                                    ItemId::Clothing(ClothingItem::CrimsonBearcloak),
-                                    ItemId::Clothing(ClothingItem::FrostScarf),
-                                    ItemId::Clothing(ClothingItem::WolfpeltHood),
-                                    ItemId::Clothing(ClothingItem::ChainmailHauberk),
-                                    ItemId::Clothing(ClothingItem::RangerGreaves),
-                                    ItemId::Clothing(ClothingItem::IronshodBoots),
-                                ],
-                                opened: false,
+            }
+            EntityKind::HallWardrobeChest => {
+                if let Some(props) = &props {
+                    commands.spawn((
+                        Sprite::from_atlas_image(
+                            props.clothing_chest_image.clone(),
+                            TextureAtlas {
+                                layout: props.chest_layout.clone(),
+                                index: 0,
                             },
-                        ));
-                    }
+                        ),
+                        Transform::from_xyz(pos.x, pos.y, 1.5),
+                        Chest {
+                            kind: ChestKind::Clothing,
+                            label: "Hall Wardrobe Chest".into(),
+                            contents: vec![
+                                ItemId::Clothing(ClothingItem::ChainmailHauberk),
+                                ItemId::Clothing(ClothingItem::WolfpeltHood),
+                                ItemId::Clothing(ClothingItem::IronshodBoots),
+                            ],
+                            opened: false,
+                        },
+                        LevelScoped,
+                    ));
                 }
-                EntityKind::WeaponRack => {
-                    if let Some(props) = &props {
-                        commands.spawn((
-                            Sprite::from_image(props.weapon_rack.clone()),
-                            Transform::from_xyz(position.x, position.y, 1.4),
-                        ));
-                    }
-                }
-                EntityKind::OutfitStand => {
-                    if let Some(props) = &props {
-                        commands.spawn((
-                            Sprite::from_image(props.outfit_stand.clone()),
-                            Transform::from_xyz(position.x, position.y, 1.4),
-                        ));
-                    }
-                }
-                EntityKind::TrainingDummy => {
-                    if let Some(props) = &props {
-                        commands.spawn((
-                            Sprite::from_image(props.training_dummy.clone()),
-                            Transform::from_xyz(position.x, position.y, 1.45),
-                            Attackable,
-                            TrainingDummy::default(),
-                        ));
-                    }
-                }
-                EntityKind::Brazier => {
-                    if let Some(props) = &props {
-                        commands.spawn((
-                            Sprite::from_atlas_image(
-                                props.brazier_image.clone(),
-                                TextureAtlas {
-                                    layout: props.brazier_layout.clone(),
-                                    index: 0,
-                                },
-                            ),
-                            Transform::from_xyz(position.x, position.y, 1.45),
-                            AnimatedProp {
-                                timer: Timer::from_seconds(0.14, TimerMode::Repeating),
-                                frames: 3,
+            }
+            EntityKind::WeaponsChest => {
+                if let Some(props) = &props {
+                    commands.spawn((
+                        Sprite::from_atlas_image(
+                            props.weapons_chest_image.clone(),
+                            TextureAtlas {
+                                layout: props.chest_layout.clone(),
+                                index: 0,
                             },
-                        ));
-                    }
+                        ),
+                        Transform::from_xyz(pos.x, pos.y, 1.5),
+                        Chest {
+                            kind: ChestKind::Weapons,
+                            label: "Weapons Chest".into(),
+                            contents: HandItem::ALL.into_iter().map(ItemId::Hand).collect(),
+                            opened: false,
+                        },
+                        LevelScoped,
+                    ));
                 }
-                EntityKind::Crate => {
-                    if let Some(props) = &props {
-                        commands.spawn((
-                            Sprite::from_atlas_image(
-                                props.crates_barrels.clone(),
-                                TextureAtlas {
-                                    layout: props.two_col_layout.clone(),
-                                    index: 0,
-                                },
-                            ),
-                            Transform::from_xyz(position.x, position.y, 1.4),
-                        ));
-                    }
+            }
+            EntityKind::ClothingChest => {
+                if let Some(props) = &props {
+                    commands.spawn((
+                        Sprite::from_atlas_image(
+                            props.clothing_chest_image.clone(),
+                            TextureAtlas {
+                                layout: props.chest_layout.clone(),
+                                index: 0,
+                            },
+                        ),
+                        Transform::from_xyz(pos.x, pos.y, 1.5),
+                        Chest {
+                            kind: ChestKind::Clothing,
+                            label: "Clothing Chest".into(),
+                            contents: ClothingItem::ALL
+                                .into_iter()
+                                .map(ItemId::Clothing)
+                                .collect(),
+                            opened: false,
+                        },
+                        LevelScoped,
+                    ));
                 }
-                EntityKind::Barrel => {
-                    if let Some(props) = &props {
-                        commands.spawn((
-                            Sprite::from_atlas_image(
-                                props.crates_barrels.clone(),
-                                TextureAtlas {
-                                    layout: props.two_col_layout.clone(),
-                                    index: 1,
-                                },
-                            ),
-                            Transform::from_xyz(position.x, position.y, 1.4),
-                        ));
-                    }
+            }
+            EntityKind::WeaponRack => {
+                if let Some(props) = &props {
+                    commands.spawn((
+                        Sprite::from_image(props.weapon_rack.clone()),
+                        Transform::from_xyz(pos.x, pos.y, 1.4),
+                        LevelScoped,
+                    ));
                 }
-                EntityKind::IceCrystal => {
-                    if let Some(props) = &props {
-                        commands.spawn((
-                            Sprite::from_atlas_image(
-                                props.ice_crystals.clone(),
-                                TextureAtlas {
-                                    layout: props.two_col_layout.clone(),
-                                    index: 0,
-                                },
-                            ),
-                            Transform::from_xyz(position.x, position.y, 1.35),
-                        ));
-                    }
+            }
+            EntityKind::OutfitStand => {
+                if let Some(props) = &props {
+                    commands.spawn((
+                        Sprite::from_image(props.outfit_stand.clone()),
+                        Transform::from_xyz(pos.x, pos.y, 1.4),
+                        LevelScoped,
+                    ));
                 }
-                EntityKind::IceCrystalAlt => {
-                    if let Some(props) = &props {
-                        commands.spawn((
-                            Sprite::from_atlas_image(
-                                props.ice_crystals.clone(),
-                                TextureAtlas {
-                                    layout: props.two_col_layout.clone(),
-                                    index: 1,
-                                },
-                            ),
-                            Transform::from_xyz(position.x, position.y, 1.35),
-                        ));
-                    }
+            }
+            EntityKind::TrainingDummy => {
+                if let Some(props) = &props {
+                    commands.spawn((
+                        Sprite::from_image(props.training_dummy.clone()),
+                        Transform::from_xyz(pos.x, pos.y, 1.45),
+                        Attackable,
+                        TrainingDummy::default(),
+                        LevelScoped,
+                    ));
+                }
+            }
+            EntityKind::Brazier => {
+                if let Some(props) = &props {
+                    commands.spawn((
+                        Sprite::from_atlas_image(
+                            props.brazier_image.clone(),
+                            TextureAtlas {
+                                layout: props.brazier_layout.clone(),
+                                index: 0,
+                            },
+                        ),
+                        Transform::from_xyz(pos.x, pos.y, 1.45),
+                        AnimatedProp {
+                            timer: Timer::from_seconds(0.14, TimerMode::Repeating),
+                            frames: 3,
+                        },
+                        LevelScoped,
+                    ));
+                }
+            }
+            EntityKind::Crate => {
+                if let Some(props) = &props {
+                    commands.spawn((
+                        Sprite::from_atlas_image(
+                            props.crates_barrels.clone(),
+                            TextureAtlas {
+                                layout: props.two_col_layout.clone(),
+                                index: 0,
+                            },
+                        ),
+                        Transform::from_xyz(pos.x, pos.y, 1.4),
+                        LevelScoped,
+                    ));
+                }
+            }
+            EntityKind::Barrel => {
+                if let Some(props) = &props {
+                    commands.spawn((
+                        Sprite::from_atlas_image(
+                            props.crates_barrels.clone(),
+                            TextureAtlas {
+                                layout: props.two_col_layout.clone(),
+                                index: 1,
+                            },
+                        ),
+                        Transform::from_xyz(pos.x, pos.y, 1.4),
+                        LevelScoped,
+                    ));
+                }
+            }
+            EntityKind::IceCrystal => {
+                if let Some(props) = &props {
+                    commands.spawn((
+                        Sprite::from_atlas_image(
+                            props.ice_crystals.clone(),
+                            TextureAtlas {
+                                layout: props.two_col_layout.clone(),
+                                index: 0,
+                            },
+                        ),
+                        Transform::from_xyz(pos.x, pos.y, 1.35),
+                        LevelScoped,
+                    ));
+                }
+            }
+            EntityKind::IceCrystalAlt => {
+                if let Some(props) = &props {
+                    commands.spawn((
+                        Sprite::from_atlas_image(
+                            props.ice_crystals.clone(),
+                            TextureAtlas {
+                                layout: props.two_col_layout.clone(),
+                                index: 1,
+                            },
+                        ),
+                        Transform::from_xyz(pos.x, pos.y, 1.35),
+                        LevelScoped,
+                    ));
                 }
             }
         }
-        commands.insert_resource(ActiveWorldLevel {
-            _definition: pending.definition.clone(),
-        });
-        commands.remove_resource::<PendingWorldLevel>();
-    } else if let LoadState::Failed(error) = asset_server.load_state(pending.definition.id()) {
-        error!("Failed to load level '{}': {error}", pending.path);
-        commands.remove_resource::<PendingWorldLevel>();
     }
+
+    // Spawn NPCs with floating quest marker indicators
+    for npc_def in &definition.npcs {
+        let pos = tile_to_world(npc_def.x, npc_def.y, definition.size, definition.tile_size);
+        let npc_entity = commands
+            .spawn((
+                Sprite::from_image(asset_server.load(npc_def.appearance.texture_path())),
+                Transform::from_xyz(pos.x, pos.y, 1.9),
+                Npc {
+                    id: npc_def.id.clone(),
+                    name: npc_def.name.clone(),
+                    role: npc_def.role.clone(),
+                    greeting: npc_def.greeting.clone(),
+                    heals_player: npc_def.heals_player,
+                },
+                LevelScoped,
+            ))
+            .id();
+
+        commands.spawn((
+            ChildOf(npc_entity),
+            NpcQuestMarker(npc_def.id.clone()),
+            Text2d::new("!"),
+            TextFont::from_font_size(24.0),
+            TextColor(Color::srgb(0.46, 0.94, 1.0)),
+            Transform::from_xyz(0.0, 44.0, 1.2),
+            Visibility::Hidden,
+            LevelScoped,
+        ));
+    }
+
+    // Spawn level connections (portals / doors)
+    for conn in &definition.connections {
+        let pos = tile_to_world(conn.x, conn.y, definition.size, definition.tile_size);
+        commands.spawn((
+            Transform::from_xyz(pos.x, pos.y, 1.6),
+            LevelPortal {
+                label: conn.label.clone(),
+                target_level: conn.target_level.clone(),
+                target_spawn: conn.target_spawn,
+                auto_enter: conn.auto_enter,
+            },
+            LevelScoped,
+        ));
+    }
+
+    // Register quests and mark level visited
+    if let Some(journal) = &mut quest_journal {
+        journal.register_level_quests(&definition.quests);
+        journal.on_level_visited(&pending.path);
+    }
+
+    let final_spawn = pending
+        .override_spawn
+        .map(|[sx, sy]| tile_to_world(sx, sy, definition.size, definition.tile_size))
+        .or(spawn_pos);
+    if let Some(pos) = final_spawn {
+        if let Ok(mut transform) = player.single_mut() {
+            transform.translation.x = pos.x;
+            transform.translation.y = pos.y;
+        }
+    }
+
+    commands.insert_resource(PortalCooldown(Timer::from_seconds(0.6, TimerMode::Once)));
+    commands.insert_resource(ActiveWorldLevel {
+        _definition: pending.definition.clone(),
+        _tilesets: pending.tileset_handles.clone(),
+        _path: pending.path.clone(),
+    });
+    commands.remove_resource::<PendingWorldLevel>();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_level_portals(
+    mut commands: Commands,
+    time: Res<Time>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    asset_server: Res<AssetServer>,
+    dialog: Option<Res<ActiveDialog>>,
+    pending: Option<Res<PendingWorldLevel>>,
+    mut cooldown: Option<ResMut<PortalCooldown>>,
+    players: Query<&Transform, With<Player>>,
+    portals: Query<(&LevelPortal, &Transform)>,
+    scoped: Query<Entity, With<LevelScoped>>,
+    npcs: Query<&Transform, With<Npc>>,
+    chests: Query<(&Chest, &Transform)>,
+) {
+    if pending.is_some() || dialog.is_some() {
+        return;
+    }
+    if let Some(ref mut cd) = cooldown {
+        cd.0.tick(time.delta());
+        if !cd.0.is_finished() {
+            return;
+        }
+    }
+    let Ok(player_t) = players.single() else {
+        return;
+    };
+    let pos = player_t.translation.truncate();
+
+    // Give NPCs and unopened chests priority when player presses E nearby
+    let e_pressed = keyboard.just_pressed(KeyCode::KeyE);
+    let busy_e = e_pressed
+        && (npcs
+            .iter()
+            .any(|t| pos.distance(t.translation.truncate()) <= crate::quest::NPC_INTERACT_RANGE)
+            || chests.iter().any(|(c, t)| {
+                !c.opened
+                    && pos.distance(t.translation.truncate())
+                        <= crate::inventory::CHEST_INTERACT_RANGE
+            }));
+
+    let chosen = portals.iter().find(|(portal, t)| {
+        let d = pos.distance(t.translation.truncate());
+        if portal.auto_enter && d <= 28.0 {
+            true
+        } else {
+            e_pressed && !busy_e && d <= PORTAL_INTERACT_RANGE
+        }
+    });
+
+    let Some((portal, _)) = chosen else {
+        return;
+    };
+
+    for entity in &scoped {
+        commands.entity(entity).despawn();
+    }
+    commands.remove_resource::<ActiveWorldLevel>();
+    commands.remove_resource::<LevelWalkability>();
+    commands.insert_resource(PendingWorldLevel::new(
+        &asset_server,
+        portal.target_level.clone(),
+        Some(portal.target_spawn),
+    ));
 }
 
 pub struct WorldPlugin;
@@ -434,12 +743,15 @@ impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.init_asset::<LevelDefinition>()
             .register_asset_loader(LevelDefinitionLoader)
+            .init_asset::<TilesetDefinition>()
+            .register_asset_loader(TilesetDefinitionLoader)
             .add_plugins(TilemapPlugin)
             .add_systems(Startup, setup)
             .add_systems(
                 Update,
                 (
                     setup_loaded_world,
+                    check_level_portals.after(crate::player::move_player),
                     enemy::update_enemies.after(crate::player::attack),
                     animate_props,
                     animate_training_dummies,
@@ -457,79 +769,81 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn loads_the_ron_world_once_and_keeps_the_hard_coded_test_level() {
-        let mut test_app = App::new();
-        test_app
-            .add_plugins((MinimalPlugins, AssetPlugin::default()))
+    fn loads_hearthstead_crossing_with_tileset_npcs_and_transitions_to_longhouse() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Image>()
             .init_asset::<TextureAtlasLayout>()
             .init_asset::<LevelDefinition>()
             .register_asset_loader(LevelDefinitionLoader)
-            .insert_resource(GameLevel::Test)
-            .add_systems(Startup, setup)
-            .add_systems(Update, setup_loaded_world);
-        test_app.update();
-        let world = test_app.world_mut();
-        let mut maps = world.query::<&TileStorage>();
-        assert_eq!(maps.iter(world).count(), 2);
-        let mut enemies = world.query::<&enemy::Enemy>();
-        assert_eq!(enemies.iter(world).count(), 4);
-        let mut chests = world.query::<&Chest>();
-        assert_eq!(chests.iter(world).count(), 2);
-        let mut dummies = world.query::<&TrainingDummy>();
-        assert_eq!(dummies.iter(world).count(), 1);
-        let mut braziers = world.query::<&AnimatedProp>();
-        assert_eq!(braziers.iter(world).count(), 4);
-        assert!(world.get_resource::<PendingWorldLevel>().is_none());
-
-        let mut world_app = App::new();
-        world_app
-            .add_plugins((MinimalPlugins, AssetPlugin::default()))
-            .init_asset::<Image>()
-            .init_asset::<TextureAtlasLayout>()
-            .init_asset::<LevelDefinition>()
-            .register_asset_loader(LevelDefinitionLoader)
+            .init_asset::<TilesetDefinition>()
+            .register_asset_loader(TilesetDefinitionLoader)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<QuestJournal>()
             .insert_resource(GameLevel::Ron("levels/intro.ron".into()))
             .add_systems(Startup, setup)
-            .add_systems(Update, setup_loaded_world);
-        world_app.world_mut().spawn((
-            Player::new(&GameLevel::Ron("levels/intro.ron".into())),
-            Transform::default(),
-        ));
+            .add_systems(Update, (setup_loaded_world, check_level_portals).chain());
+        let player = app
+            .world_mut()
+            .spawn((
+                Player::new(&GameLevel::Ron("levels/intro.ron".into())),
+                crate::inventory::Inventory::starter(&GameLevel::Ron("levels/intro.ron".into())),
+                Transform::default(),
+            ))
+            .id();
 
-        for _ in 0..200 {
-            world_app.update();
-            let world = world_app.world_mut();
-            let mut maps = world.query::<&TileStorage>();
-            if maps.iter(world).count() == 5 {
+        for _ in 0..400 {
+            app.update();
+            if app.world().get_resource::<ActiveWorldLevel>().is_some() {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(1));
+            std::thread::sleep(Duration::from_millis(2));
         }
 
-        let world = world_app.world_mut();
-        let mut maps = world.query::<&TileStorage>();
-        assert_eq!(maps.iter(world).count(), 5);
-        let mut wolves = world.query::<&enemy::Enemy>();
-        assert_eq!(wolves.iter(world).count(), 2);
-        let mut chests = world.query::<&Chest>();
-        assert_eq!(chests.iter(world).count(), 1);
-        let mut braziers = world.query::<&AnimatedProp>();
-        assert_eq!(braziers.iter(world).count(), 4);
-        let mut players = world.query_filtered::<&Transform, With<Player>>();
-        let player = players.single(world).unwrap();
-        assert_eq!(player.translation.x, 32.0);
-        assert_eq!(player.translation.y, -32.0);
-        assert!(world.get_resource::<PendingWorldLevel>().is_none());
+        let world = app.world_mut();
         assert!(world.get_resource::<ActiveWorldLevel>().is_some());
-
-        for _ in 0..3 {
-            world_app.update();
-        }
-        let world = world_app.world_mut();
-        let mut maps = world.query::<&TileStorage>();
-        assert_eq!(maps.iter(world).count(), 5);
         let mut wolves = world.query::<&enemy::Enemy>();
         assert_eq!(wolves.iter(world).count(), 2);
+        let mut npcs = world.query::<&Npc>();
+        assert_eq!(npcs.iter(world).count(), 2);
+        let mut portals = world.query::<(&LevelPortal, &Transform)>();
+        let portal_pos = portals.single(world).unwrap().1.translation.truncate();
+        assert!(world.get_resource::<LevelWalkability>().is_some());
+        assert_eq!(world.resource::<QuestJournal>().order.len(), 2);
+
+        // Move Cassian to the longhouse doorway, finish cooldown, and enter!
+        world.get_mut::<Transform>(player).unwrap().translation = portal_pos.extend(2.0);
+        world
+            .resource_mut::<PortalCooldown>()
+            .0
+            .tick(Duration::from_secs(1));
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyE);
+        app.update();
+        assert!(app.world().get_resource::<ActiveWorldLevel>().is_none());
+        assert!(app.world().get_resource::<PendingWorldLevel>().is_some());
+
+        // Wait for longhouse interior to preload and spawn
+        for _ in 0..400 {
+            app.update();
+            if app.world().get_resource::<ActiveWorldLevel>().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        let world = app.world_mut();
+        assert!(world.get_resource::<ActiveWorldLevel>().is_some());
+        let mut npcs = world.query::<&Npc>();
+        assert_eq!(npcs.iter(world).count(), 2);
+        let mut wolves = world.query::<&enemy::Enemy>();
+        assert_eq!(wolves.iter(world).count(), 0);
+        let mut chests = world.query::<&Chest>();
+        assert_eq!(chests.iter(world).count(), 2);
+        // Preserved Cassian's persistent quest journal + inventory across level transition!
+        assert_eq!(world.resource::<QuestJournal>().order.len(), 3);
+        let mut maps = world.query::<&TileStorage>();
+        assert!(maps.iter(world).count() >= 3);
     }
 }

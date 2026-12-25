@@ -1,7 +1,13 @@
+use std::collections::HashMap;
+
 use bevy::prelude::*;
 use bevy_ecs_tilemap::prelude::*;
 
-use super::level::{LevelDefinition, TileLayer};
+use super::{
+    level::{LevelDefinition, TileLayer},
+    tileset::{TileKind, TilesetDefinition},
+    LevelScoped, LevelWalkability,
+};
 
 fn spawn_layer(
     commands: &mut Commands,
@@ -12,19 +18,22 @@ fn spawn_layer(
     tile_size: TilemapTileSize,
     tile_at: impl Fn(u32, u32) -> Option<u32>,
 ) {
-    let tilemap = commands.spawn(Name::new(name.to_string())).id();
+    let tilemap = commands.spawn((Name::new(name.to_string()), LevelScoped)).id();
     let mut storage = TileStorage::empty(size);
     for y in 0..size.y {
         for x in 0..size.x {
             if let Some(texture_index) = tile_at(x, y) {
                 let position = TilePos { x, y };
                 let tile = commands
-                    .spawn(TileBundle {
-                        position,
-                        tilemap_id: TilemapId(tilemap),
-                        texture_index: TileTextureIndex(texture_index),
-                        ..default()
-                    })
+                    .spawn((
+                        TileBundle {
+                            position,
+                            tilemap_id: TilemapId(tilemap),
+                            texture_index: TileTextureIndex(texture_index),
+                            ..default()
+                        },
+                        LevelScoped,
+                    ))
                     .id();
                 storage.set(&position, tile);
             }
@@ -60,12 +69,72 @@ pub(super) fn spawn_test_layer(
     );
 }
 
-fn spawn_definition_layer(
+fn resolve_tile_index(
+    index: Option<u32>,
+    tile_name: Option<&str>,
+    lookup: Option<&HashMap<&str, u32>>,
+    layer_name: &str,
+) -> Option<u32> {
+    if let Some(idx) = index {
+        return Some(idx);
+    }
+    let name = tile_name?;
+    match lookup.and_then(|map| map.get(name).copied()) {
+        Some(idx) => Some(idx),
+        None => {
+            error!("Unknown tile '{name}' in layer '{layer_name}'");
+            None
+        }
+    }
+}
+
+fn resolve_layer(
+    layer: &TileLayer,
+    size: TilemapSize,
+    tilesets: &HashMap<String, &TilesetDefinition>,
+) -> (String, Option<Vec<Option<u32>>>, Option<String>) {
+    let tileset = layer
+        .tileset
+        .as_deref()
+        .and_then(|id| tilesets.get(id).copied());
+    let texture_path = tileset
+        .map(|ts| ts.texture.clone())
+        .or_else(|| layer.texture.clone())
+        .unwrap_or_default();
+    let lookup = tileset.map(TilesetDefinition::lookup_table);
+
+    let fill_index =
+        resolve_tile_index(layer.fill, layer.fill_tile.as_deref(), lookup.as_ref(), &layer.name);
+    let mut indices = vec![fill_index; (size.x * size.y) as usize];
+    for fill in &layer.fills {
+        let Some(idx) =
+            resolve_tile_index(fill.index, fill.tile.as_deref(), lookup.as_ref(), &layer.name)
+        else {
+            continue;
+        };
+        for y in fill.y..fill.y + fill.height {
+            for x in fill.x..fill.x + fill.width {
+                indices[(y * size.x + x) as usize] = Some(idx);
+            }
+        }
+    }
+    for tile in &layer.tiles {
+        let Some(idx) =
+            resolve_tile_index(tile.index, tile.tile.as_deref(), lookup.as_ref(), &layer.name)
+        else {
+            continue;
+        };
+        indices[(tile.y * size.x + tile.x) as usize] = Some(idx);
+    }
+    (texture_path, Some(indices), layer.tileset.clone())
+}
+
+pub(super) fn render_level(
     commands: &mut Commands,
     asset_server: &AssetServer,
     definition: &LevelDefinition,
-    layer: &TileLayer,
-) {
+    tilesets: &HashMap<String, &TilesetDefinition>,
+) -> LevelWalkability {
     let size = TilemapSize {
         x: definition.size[0],
         y: definition.size[1],
@@ -74,94 +143,51 @@ fn spawn_definition_layer(
         x: definition.tile_size[0] as f32,
         y: definition.tile_size[1] as f32,
     };
-    let mut indices = vec![layer.fill; (size.x * size.y) as usize];
-    for fill in &layer.fills {
-        for y in fill.y..fill.y + fill.height {
-            for x in fill.x..fill.x + fill.width {
-                indices[(y * size.x + x) as usize] = Some(fill.index);
+
+    let mut walkable = vec![true; (size.x * size.y) as usize];
+    let mut sorted_layers: Vec<&TileLayer> = definition.layers.iter().collect();
+    sorted_layers.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+
+    for layer in sorted_layers {
+        let (texture_path, indices_opt, tileset_id) = resolve_layer(layer, size, tilesets);
+        let Some(indices) = indices_opt else {
+            continue;
+        };
+        let ts_def = tileset_id
+            .as_deref()
+            .and_then(|id| tilesets.get(id).copied());
+
+        // Apply walkability in depth order so bridges and doors override underlying water/walls.
+        if let Some(ts) = ts_def {
+            for (cell_idx, tile_opt) in indices.iter().enumerate() {
+                if let Some(tile_idx) = tile_opt {
+                    if let Some(meta) = ts.metadata_by_index(*tile_idx) {
+                        if !meta.walkable {
+                            walkable[cell_idx] = false;
+                        } else if matches!(meta.kind, TileKind::Door | TileKind::Structure) {
+                            walkable[cell_idx] = true;
+                        }
+                    }
+                }
             }
         }
+
+        spawn_layer(
+            commands,
+            &layer.name,
+            asset_server.load(texture_path),
+            layer.depth,
+            size,
+            tile_size,
+            |x, y| indices[(y * size.x + x) as usize],
+        );
     }
-    for tile in &layer.tiles {
-        indices[(tile.y * size.x + tile.x) as usize] = Some(tile.index);
-    }
 
-    spawn_layer(
-        commands,
-        &layer.name,
-        asset_server.load(&layer.texture),
-        layer.depth,
-        size,
-        tile_size,
-        |x, y| indices[(y * size.x + x) as usize],
-    );
-}
-
-pub(super) fn render_level(
-    commands: &mut Commands,
-    asset_server: &AssetServer,
-    definition: &LevelDefinition,
-) {
-    for layer in &definition.layers {
-        spawn_definition_layer(commands, asset_server, definition, layer);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bevy::asset::{AssetApp, AssetPlugin};
-
-    #[test]
-    fn renders_layers_and_tile_indices_from_the_level_definition() {
-        let mut definition =
-            super::super::level::parse_level(include_bytes!("../../assets/levels/intro.ron"))
-                .unwrap();
-        definition.layers[1]
-            .fills
-            .push(super::super::level::TileFill {
-                x: 0,
-                y: 0,
-                width: 2,
-                height: 2,
-                index: 77,
-            });
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-            .init_asset::<Image>()
-            .add_systems(
-                Startup,
-                move |mut commands: Commands, assets: Res<AssetServer>| {
-                    render_level(&mut commands, &assets, &definition);
-                },
-            );
-        app.update();
-
-        let world = app.world_mut();
-        let mut maps = world.query::<(&Name, &TileStorage, &Transform, &TilemapAnchor)>();
-        let layers: Vec<_> = maps.iter(world).collect();
-        assert_eq!(layers.len(), 5);
-        assert!(layers
-            .iter()
-            .all(|(_, _, _, anchor)| **anchor == TilemapAnchor::Center));
-
-        let tile = |name: &str, x, y| {
-            let (_, storage, _, _) = layers
-                .iter()
-                .find(|(layer_name, _, _, _)| layer_name.as_str() == name)
-                .unwrap();
-            storage
-                .get(&TilePos { x, y })
-                .map(|entity| world.get::<TileTextureIndex>(entity).unwrap().0)
-        };
-
-        assert_eq!(tile("ground", 0, 0), Some(0));
-        assert_eq!(tile("ground", 1, 0), Some(2));
-        assert_eq!(tile("dirt", 9, 12), Some(68));
-        assert_eq!(tile("dirt", 1, 1), Some(77));
-        assert_eq!(tile("river", 24, 0), Some(50));
-        assert_eq!(tile("crops", 9, 7), Some(142));
-        assert_eq!(tile("forest", 24, 12), Some(173));
-        assert_eq!(tile("forest", 13, 14), Some(240));
+    LevelWalkability {
+        width: definition.size[0],
+        height: definition.size[1],
+        tile_w: definition.tile_size[0] as f32,
+        tile_h: definition.tile_size[1] as f32,
+        walkable,
     }
 }

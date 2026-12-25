@@ -16,14 +16,16 @@ Far below the surface, the Republic of Nexus studies Azurine and its effects.
 Some call its influence a disease; others worship those who survive it. No one
 knows why the planet is freezing.
 
-## Prologue: The Frozen Crossing
+## Prologue: Hearthstead Crossing
 
-Jilbert is traveling toward Winterholme when a snow-buried road forces him
-through an abandoned camp and across a frozen river. Wolves have gathered near
-the crossing, drawn by something beneath the ice: a fragment of Azurine,
-glowing faintly through the snow.
+Cassian is traveling toward Winterholme when a snow-buried road forces him
+through **Hearthstead Crossing**, a small Viking-timber outpost clinging to the
+western bank of a frozen river. Inside the carved timber **Hearthstead
+Longhouse**, locals tend a glowing hearth, forge weapons, and offer refuge from
+the howling wind. Wolves have gathered across the crossing, drawn by something
+beneath the ice: a fragment of Azurine, glowing faintly through the snow.
 
-Jilbert has recently come close to the mineral. He does not yet know whether
+Cassian has recently come close to the mineral. He does not yet know whether
 the exposure will pass harmlessly, become an illness, or awaken something in
 him. His immediate goal is to reach Winterholme before the curfew. The shard
 may be the only clue to why Eryndor is dying, but carrying it into the city
@@ -32,7 +34,8 @@ Azurian sect.
 
 ## Story direction
 
-The opening level introduces the frozen world, the threat posed by Azurine, and
-Jilbert's journey toward Winterholme. Later chapters can lead to the city's
-political struggle and to the Nexus stations at Nami and Seedar, while leaving
-the origin of the meteorites and the true cause of the freeze unresolved.
+The opening level introduces Hearthstead Crossing, its Viking longhouse and
+villagers, the threat posed by Azurine, and Cassian's journey toward
+Winterholme. Later chapters can lead to the city's political struggle and to the
+Nexus stations at Nami and Seedar, while leaving the origin of the meteorites
+and the true cause of the freeze unresolved.

@@ -1,9 +1,13 @@
-use bevy::{input::mouse::MouseScrollUnit, prelude::*};
+use bevy::prelude::*;
 
-use crate::player::Player;
+use crate::{
+    player::{HeroVisualAssets, Player},
+    quest::NearbyPrompt,
+};
 
 use super::{
-    Chest, EquipmentSlot, Inventory, InventoryUiState, ItemIcons, ItemId, CHEST_INTERACT_RANGE,
+    Chest, ClothingSlot, HandSlot, Inventory, InventoryUiState, ItemIcons, ItemId,
+    CHEST_INTERACT_RANGE,
 };
 
 #[derive(Component)]
@@ -16,187 +20,156 @@ pub(super) struct ChestPromptUi;
 pub(super) struct InventoryModalUi;
 
 #[derive(Component)]
-pub(super) struct EquippedSummaryText;
+pub(super) struct PaperDollStatsText;
+
+#[derive(Component)]
+pub(super) struct HeroPreviewBase;
+
+#[derive(Component)]
+pub(super) struct HeroPreviewClothing(ClothingSlot);
+
+#[derive(Component)]
+pub(super) struct HeroPreviewHand(HandSlot);
+
+#[derive(Component, Clone, Copy)]
+pub(super) enum EquipSlotId {
+    Clothing(ClothingSlot),
+    Hand(HandSlot),
+}
+
+#[derive(Component)]
+pub(super) struct SlotIcon(EquipSlotId);
+
+#[derive(Component)]
+pub(super) struct SlotValueText(EquipSlotId);
 
 #[derive(Component)]
 pub(super) struct ItemListContainer;
 
 #[derive(Component)]
-pub(super) struct EquipmentSlotsContainer;
+pub(super) struct PreviewCardIcon;
 
 #[derive(Component)]
-pub(super) struct SelectedDescriptionText;
-
-#[derive(Component, Clone, Copy)]
-enum DragSource {
-    Bag(ItemId),
-    Equipped(EquipmentSlot, ItemId),
-}
-
-impl DragSource {
-    fn item(self) -> ItemId {
-        match self {
-            Self::Bag(item) | Self::Equipped(_, item) => item,
-        }
-    }
-
-    fn is_valid(self, inventory: &Inventory) -> bool {
-        match self {
-            Self::Bag(item) => inventory.items.contains(&item),
-            Self::Equipped(slot, item) => inventory.equipped_in(slot) == Some(item),
-        }
-    }
-}
+pub(super) struct PreviewCardTitle;
 
 #[derive(Component)]
-pub(super) struct DragPreview;
-
-fn drag_start(
-    event: On<PointerDragStart>,
-    sources: Query<&DragSource>,
-    icons: Option<Res<ItemIcons>>,
-    mut state: ResMut<InventoryUiState>,
-    mut preview: Query<(&mut Node, &mut ImageNode, &mut Visibility), With<DragPreview>>,
-) {
-    if event.button != PointerButton::Primary || !state.open {
-        return;
-    }
-    let (Ok(source), Ok((mut node, mut image, mut visibility))) =
-        (sources.get(event.entity), preview.single_mut())
-    else {
-        return;
-    };
-    state.dragging = Some(event.entity);
-    image.image = icons
-        .as_ref()
-        .and_then(|icons| icons.0.get(&source.item()))
-        .cloned()
-        .unwrap_or_default();
-    node.left = px(event.pointer.position.x + 12.0);
-    node.top = px(event.pointer.position.y + 12.0);
-    *visibility = Visibility::Visible;
-}
-
-fn drag_move(event: On<PointerDrag>, mut preview: Query<&mut Node, With<DragPreview>>) {
-    if event.button == PointerButton::Primary {
-        if let Ok(mut node) = preview.single_mut() {
-            node.left = px(event.pointer.position.x + 12.0);
-            node.top = px(event.pointer.position.y + 12.0);
-        }
-    }
-}
-
-fn drag_end(
-    event: On<PointerDragEnd>,
-    mut preview: Query<&mut Visibility, With<DragPreview>>,
-    mut state: ResMut<InventoryUiState>,
-) {
-    if event.button == PointerButton::Primary {
-        state.dragging = None;
-        if let Ok(mut visibility) = preview.single_mut() {
-            *visibility = Visibility::Hidden;
-        }
-    }
-}
-
-fn drag_cancel(
-    _: On<PointerCancel>,
-    mut preview: Query<&mut Visibility, With<DragPreview>>,
-    mut state: ResMut<InventoryUiState>,
-) {
-    state.dragging = None;
-    if let Ok(mut visibility) = preview.single_mut() {
-        *visibility = Visibility::Hidden;
-    }
-}
-
-fn drop_on_equipment(
-    mut event: On<PointerDragDrop>,
-    slots: Query<&EquipmentSlotUi>,
-    sources: Query<&DragSource>,
-    mut players: Query<&mut Inventory, With<Player>>,
-    mut state: ResMut<InventoryUiState>,
-) {
-    event.propagate(false);
-    if event.button != PointerButton::Primary
-        || !state.open
-        || state.dragging != Some(event.dropped)
-    {
-        return;
-    }
-    let (Ok(slot), Ok(source), Ok(mut inventory)) = (
-        slots.get(event.entity),
-        sources.get(event.dropped),
-        players.single_mut(),
-    ) else {
-        return;
-    };
-    let item = source.item();
-    if !source.is_valid(&inventory) {
-        return;
-    }
-    if inventory.equip_in(item, slot.0) {
-        state.show_notification(format!("Equipped {}", item.name()));
-    } else {
-        state.show_notification(format!("{} belongs in {}", item.name(), item.slot_label()));
-    }
-}
-
-fn drop_on_bag(
-    mut event: On<PointerDragDrop>,
-    sources: Query<&DragSource>,
-    mut players: Query<&mut Inventory, With<Player>>,
-    mut state: ResMut<InventoryUiState>,
-) {
-    event.propagate(false);
-    if event.button != PointerButton::Primary
-        || !state.open
-        || state.dragging != Some(event.dropped)
-    {
-        return;
-    }
-    if let (Ok(DragSource::Equipped(slot, item)), Ok(mut inventory)) =
-        (sources.get(event.dropped), players.single_mut())
-    {
-        if inventory.unequip_from(*slot, *item) {
-            state.show_notification(format!("Unequipped {}", item.name()));
-        }
-    }
-}
-
-fn scroll_panel(event: On<PointerScroll>, mut panels: Query<(&mut ScrollPosition, &ComputedNode)>) {
-    if let Ok((mut position, node)) = panels.get_mut(event.entity) {
-        let delta = match event.unit {
-            MouseScrollUnit::Line => event.y * 20.0,
-            MouseScrollUnit::Pixel => event.y,
-        };
-        let range = (node.content_size.y - node.size.y).max(0.0) * node.inverse_scale_factor;
-        position.y = (position.y - delta).clamp(0.0, range);
-    }
-}
+pub(super) struct PreviewCardMeta;
 
 #[derive(Component)]
-struct EquipmentSlotUi(EquipmentSlot);
+pub(super) struct PreviewCardDesc;
+
+#[derive(Component)]
+pub(super) struct PreviewDiffContainer;
+
+fn spawn_slot_box(
+    parent: &mut ChildSpawnerCommands,
+    slot_id: EquipSlotId,
+    slot_label: &str,
+    width_px: f32,
+) {
+    parent
+        .spawn((
+            slot_id,
+            Node {
+                width: px(width_px),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: px(6),
+                padding: UiRect::axes(px(7), px(6)),
+                border: UiRect::all(px(1)),
+                border_radius: BorderRadius::all(px(6)),
+                ..default()
+            },
+            BorderColor::all(Color::srgba(0.48, 0.66, 0.84, 0.65)),
+            BackgroundColor(Color::srgba(0.09, 0.13, 0.21, 0.92)),
+        ))
+        .observe(
+            move |_: On<PointerOver>,
+                  players: Query<&Inventory, With<Player>>,
+                  mut state: ResMut<InventoryUiState>| {
+                if let Ok(inv) = players.single() {
+                    let item = match slot_id {
+                        EquipSlotId::Clothing(s) => {
+                            inv.equipped_clothing.get(s).map(ItemId::Clothing)
+                        }
+                        EquipSlotId::Hand(HandSlot::MainHand) => {
+                            inv.equipped_hands.main_hand.map(ItemId::Hand)
+                        }
+                        EquipSlotId::Hand(HandSlot::OffHand) => inv
+                            .equipped_hands
+                            .off_hand
+                            .or_else(|| inv.equipped_hands.is_off_hand_occupied_by_two_handed())
+                            .map(ItemId::Hand),
+                    };
+                    if item.is_some() {
+                        state.hovered_item = item;
+                    }
+                }
+            },
+        )
+        .observe(
+            move |_: On<PointerOut>, mut state: ResMut<InventoryUiState>| {
+                state.hovered_item = None;
+            },
+        )
+        .observe(
+            move |_: On<PointerClick>,
+                  mut players: Query<&mut Inventory, With<Player>>,
+                  mut state: ResMut<InventoryUiState>| {
+                if let Ok(mut inv) = players.single_mut() {
+                    let removed_name = match slot_id {
+                        EquipSlotId::Clothing(s) => {
+                            inv.unequip_clothing_slot(s).map(|c| c.name())
+                        }
+                        EquipSlotId::Hand(s) => inv.unequip_hand_slot(s).map(|h| h.name()),
+                    };
+                    if let Some(name) = removed_name {
+                        state.hovered_item = None;
+                        state.show_notification(format!("Unequipped {name}"));
+                    }
+                }
+            },
+        )
+        .with_children(|box_node| {
+            box_node.spawn((
+                SlotIcon(slot_id),
+                ImageNode::default(),
+                Node {
+                    width: px(32),
+                    height: px(32),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                Visibility::Hidden,
+            ));
+            box_node
+                .spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    overflow: Overflow::clip(),
+                    ..default()
+                })
+                .with_children(|text_col| {
+                    text_col.spawn((
+                        Text::new(slot_label),
+                        TextFont::from_font_size(10.0),
+                        TextColor(Color::srgb(0.68, 0.84, 0.98)),
+                    ));
+                    text_col.spawn((
+                        SlotValueText(slot_id),
+                        Text::new("Empty"),
+                        TextFont::from_font_size(11.0),
+                        TextColor(Color::srgb(0.76, 0.80, 0.88)),
+                    ));
+                });
+        });
+}
 
 pub(super) fn setup_ui(mut commands: Commands) {
-    commands.spawn((
-        DragPreview,
-        ImageNode::default(),
-        Node {
-            position_type: PositionType::Absolute,
-            width: px(40),
-            height: px(40),
-            ..default()
-        },
-        Pickable::IGNORE,
-        GlobalZIndex(100),
-        Visibility::Hidden,
-    ));
-    // Top-left equipment status HUD beneath HealthUi
+    // Top-left equipment HUD cleanly below HealthUi
     commands.spawn((
         EquipmentHudUi,
         Text::new(""),
-        TextFont::from_font_size(14.0),
+        TextFont::from_font_size(13.0),
         TextColor(Color::srgb(0.92, 0.96, 1.0)),
         Node {
             position_type: PositionType::Absolute,
@@ -208,10 +181,10 @@ pub(super) fn setup_ui(mut commands: Commands) {
             ..default()
         },
         BorderColor::all(Color::srgba(0.55, 0.78, 0.95, 0.45)),
-        BackgroundColor(Color::srgba(0.05, 0.08, 0.14, 0.78)),
+        BackgroundColor(Color::srgba(0.05, 0.08, 0.14, 0.80)),
     ));
 
-    // Bottom-center chest prompt & loot notification toast
+    // Bottom-center interaction prompt & toast banner
     commands.spawn((
         ChestPromptUi,
         Text::new(""),
@@ -220,8 +193,8 @@ pub(super) fn setup_ui(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             bottom: px(20),
-            left: percent(20),
-            right: percent(20),
+            left: percent(18),
+            right: percent(18),
             padding: UiRect::axes(px(14), px(8)),
             border: UiRect::all(px(1)),
             border_radius: BorderRadius::all(px(6)),
@@ -230,31 +203,31 @@ pub(super) fn setup_ui(mut commands: Commands) {
             ..default()
         },
         TextLayout::justify(Justify::Center),
-        BorderColor::all(Color::srgba(0.95, 0.78, 0.36, 0.7)),
-        BackgroundColor(Color::srgba(0.07, 0.09, 0.15, 0.88)),
+        BorderColor::all(Color::srgba(0.95, 0.78, 0.36, 0.72)),
+        BackgroundColor(Color::srgba(0.07, 0.09, 0.15, 0.90)),
         GlobalZIndex(5),
         Visibility::Hidden,
     ));
 
-    // Centered inventory overlay modal
+    // Centered Inventory & Paper-Doll Equipment Modal
     let modal = commands
         .spawn((
             InventoryModalUi,
             Node {
                 position_type: PositionType::Absolute,
-                top: percent(10),
-                bottom: percent(10),
-                left: percent(12),
-                right: percent(12),
+                top: percent(6),
+                bottom: percent(6),
+                left: percent(6),
+                right: percent(6),
                 flex_direction: FlexDirection::Column,
-                padding: UiRect::all(px(16)),
-                row_gap: px(12),
+                padding: UiRect::all(px(14)),
+                row_gap: px(10),
                 border: UiRect::all(px(2)),
                 border_radius: BorderRadius::all(px(10)),
                 ..default()
             },
-            BorderColor::all(Color::srgba(0.58, 0.82, 0.98, 0.7)),
-            BackgroundColor(Color::srgba(0.06, 0.09, 0.15, 0.94)),
+            BorderColor::all(Color::srgba(0.62, 0.82, 0.98, 0.75)),
+            BackgroundColor(Color::srgba(0.06, 0.08, 0.14, 0.96)),
             GlobalZIndex(10),
             Visibility::Hidden,
         ))
@@ -262,166 +235,351 @@ pub(super) fn setup_ui(mut commands: Commands) {
 
     commands.entity(modal).with_children(|root| {
         root.spawn((
-            Text::new("INVENTORY & EQUIPMENT"),
-            TextFont::from_font_size(20.0),
-            TextColor(Color::srgb(0.86, 0.95, 1.0)),
-        ));
+            Node {
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+        ))
+        .with_children(|hdr| {
+            hdr.spawn((
+                Text::new("CASSIAN — INVENTORY & EQUIPMENT"),
+                TextFont::from_font_size(19.0),
+                TextColor(Color::srgb(0.96, 0.89, 0.68)),
+            ));
+            hdr.spawn((
+                Text::new("[Hover] Preview Diff   [Click/Enter] Equip   [Click Slot] Unequip   [I/Tab] Close"),
+                TextFont::from_font_size(12.0),
+                TextColor(Color::srgb(0.70, 0.80, 0.92)),
+            ));
+        });
 
         root.spawn(Node {
             flex_direction: FlexDirection::Row,
             flex_grow: 1.0,
-            column_gap: px(16),
+            column_gap: px(14),
             overflow: Overflow::clip(),
             ..default()
         })
-        .with_children(|columns| {
-            // Left column: equipped slots & stats summary
-            columns
-                .spawn((
-                    Node {
-                        width: percent(42),
+        .with_children(|cols| {
+            // LEFT PANEL: Paper-Doll Character Preview + All 9 Equipment Slots
+            cols.spawn((
+                Node {
+                    width: percent(48),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::SpaceBetween,
+                    padding: UiRect::all(px(12)),
+                    row_gap: px(10),
+                    border: UiRect::all(px(1)),
+                    border_radius: BorderRadius::all(px(8)),
+                    ..default()
+                },
+                BorderColor::all(Color::srgba(0.45, 0.62, 0.78, 0.45)),
+                BackgroundColor(Color::srgba(0.09, 0.12, 0.20, 0.88)),
+            ))
+            .with_children(|left| {
+                left.spawn((
+                    PaperDollStatsText,
+                    Text::new(""),
+                    TextFont::from_font_size(13.0),
+                    TextColor(Color::srgb(0.92, 0.95, 1.0)),
+                ));
+
+                // 3-Column Paper-Doll Layout
+                left.spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    column_gap: px(10),
+                    flex_grow: 1.0,
+                    ..default()
+                })
+                .with_children(|doll| {
+                    // Left slot column: 3 Torso Layers + Gloves
+                    doll.spawn(Node {
                         flex_direction: FlexDirection::Column,
-                        padding: UiRect::all(px(12)),
                         row_gap: px(8),
-                        overflow: Overflow::scroll_y(),
-                        border: UiRect::all(px(1)),
-                        border_radius: BorderRadius::all(px(6)),
                         ..default()
-                    },
-                    BorderColor::all(Color::srgba(0.45, 0.62, 0.78, 0.45)),
-                    BackgroundColor(Color::srgba(0.10, 0.14, 0.22, 0.85)),
-                ))
-                .observe(scroll_panel)
-                .with_children(|left| {
-                    left.spawn((
-                        Text::new("Equipped Layers & Weapon"),
-                        TextFont::from_font_size(16.0),
-                        TextColor(Color::srgb(1.0, 0.88, 0.56)),
-                    ));
-                    left.spawn((
-                        EquipmentSlotsContainer,
-                        Node {
-                            flex_direction: FlexDirection::Column,
-                            row_gap: px(4),
-                            ..default()
-                        },
-                    ));
-                    left.spawn((
-                        EquippedSummaryText,
-                        Text::new(""),
-                        TextFont::from_font_size(14.0),
-                        TextColor(Color::srgb(0.92, 0.95, 0.99)),
-                    ));
-                });
+                    })
+                    .with_children(|c| {
+                        spawn_slot_box(c, EquipSlotId::Clothing(ClothingSlot::BaseLayer), "LAYER 1: BASE", 148.0);
+                        spawn_slot_box(c, EquipSlotId::Clothing(ClothingSlot::MidLayer), "LAYER 2: MID", 148.0);
+                        spawn_slot_box(c, EquipSlotId::Clothing(ClothingSlot::OuterLayer), "LAYER 3: OUTER", 148.0);
+                        spawn_slot_box(c, EquipSlotId::Clothing(ClothingSlot::Gloves), "GLOVES", 148.0);
+                    });
 
-            // Right column: owned items list
-            columns
-                .spawn((
-                    Node {
-                        flex_grow: 1.0,
+                    // Center column: Helmet -> Live Hero Preview -> Trousers -> Shoes
+                    doll.spawn(Node {
                         flex_direction: FlexDirection::Column,
-                        padding: UiRect::all(px(12)),
-                        row_gap: px(6),
-                        border: UiRect::all(px(1)),
-                        border_radius: BorderRadius::all(px(6)),
-                        overflow: Overflow::scroll_y(),
+                        align_items: AlignItems::Center,
+                        row_gap: px(8),
                         ..default()
-                    },
-                    BorderColor::all(Color::srgba(0.45, 0.62, 0.78, 0.45)),
-                    BackgroundColor(Color::srgba(0.10, 0.14, 0.22, 0.85)),
-                ))
-                .observe(drop_on_bag)
-                .observe(scroll_panel)
-                .with_children(|right| {
-                    right.spawn((
-                        Text::new("Owned Gear / Bag"),
-                        TextFont::from_font_size(16.0),
-                        TextColor(Color::srgb(0.68, 0.88, 1.0)),
-                    ));
-                    right.spawn((
-                        ItemListContainer,
+                    })
+                    .with_children(|c| {
+                        spawn_slot_box(c, EquipSlotId::Clothing(ClothingSlot::Helmet), "HELMET", 148.0);
+
+                        // Framed 144x144 Live Layered Cassian Preview
+                        c.spawn((
+                            Node {
+                                width: px(144),
+                                height: px(144),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                border: UiRect::all(px(2)),
+                                border_radius: BorderRadius::all(px(10)),
+                                overflow: Overflow::clip(),
+                                ..default()
+                            },
+                            BorderColor::all(Color::srgba(0.68, 0.84, 0.98, 0.65)),
+                            BackgroundColor(Color::srgba(0.14, 0.20, 0.30, 0.94)),
+                        ))
+                        .with_children(|frame| {
+                            frame.spawn((
+                                HeroPreviewBase,
+                                ImageNode::default(),
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    width: px(128),
+                                    height: px(128),
+                                    left: px(8),
+                                    top: px(8),
+                                    ..default()
+                                },
+                            ));
+                            for slot in ClothingSlot::ALL {
+                                frame.spawn((
+                                    HeroPreviewClothing(slot),
+                                    ImageNode::default(),
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        width: px(128),
+                                        height: px(128),
+                                        left: px(8),
+                                        top: px(8),
+                                        ..default()
+                                    },
+                                    Visibility::Hidden,
+                                ));
+                            }
+                            frame.spawn((
+                                HeroPreviewHand(HandSlot::MainHand),
+                                ImageNode::default(),
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    width: px(42),
+                                    height: px(42),
+                                    right: px(4),
+                                    bottom: px(14),
+                                    ..default()
+                                },
+                                Visibility::Hidden,
+                            ));
+                            frame.spawn((
+                                HeroPreviewHand(HandSlot::OffHand),
+                                ImageNode::default(),
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    width: px(38),
+                                    height: px(38),
+                                    left: px(4),
+                                    bottom: px(14),
+                                    ..default()
+                                },
+                                Visibility::Hidden,
+                            ));
+                        });
+
+                        spawn_slot_box(c, EquipSlotId::Clothing(ClothingSlot::Trousers), "TROUSERS", 148.0);
+                        spawn_slot_box(c, EquipSlotId::Clothing(ClothingSlot::Shoes), "SHOES", 148.0);
+                    });
+
+                    // Right slot column: Main Hand + Off Hand
+                    doll.spawn(Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(12),
+                        ..default()
+                    })
+                    .with_children(|c| {
+                        spawn_slot_box(c, EquipSlotId::Hand(HandSlot::MainHand), "MAIN HAND", 148.0);
+                        spawn_slot_box(c, EquipSlotId::Hand(HandSlot::OffHand), "OFF HAND", 148.0);
+                    });
+                });
+            });
+
+            // RIGHT PANEL: Scrollable Owned Bag + Hover Preview & Attribute Diff Card
+            cols.spawn(Node {
+                flex_grow: 1.0,
+                flex_direction: FlexDirection::Column,
+                row_gap: px(10),
+                overflow: Overflow::clip(),
+                ..default()
+            })
+            .with_children(|right| {
+                // Bag list
+                right
+                    .spawn((
                         Node {
+                            flex_grow: 1.0,
+                            flex_basis: percent(60),
                             flex_direction: FlexDirection::Column,
-                            row_gap: px(4),
+                            padding: UiRect::all(px(10)),
+                            row_gap: px(6),
+                            border: UiRect::all(px(1)),
+                            border_radius: BorderRadius::all(px(8)),
+                            overflow: Overflow::scroll_y(),
                             ..default()
                         },
-                    ));
-                });
-        });
+                        BorderColor::all(Color::srgba(0.45, 0.62, 0.78, 0.45)),
+                        BackgroundColor(Color::srgba(0.09, 0.12, 0.20, 0.88)),
+                    ))
+                    .with_children(|bag| {
+                        bag.spawn((
+                            Text::new("OWNED GEAR (Hover to Compare, Click/Enter/1–9 to Equip)"),
+                            TextFont::from_font_size(14.0),
+                            TextColor(Color::srgb(0.68, 0.88, 1.0)),
+                        ));
+                        bag.spawn((
+                            ItemListContainer,
+                            Node {
+                                flex_direction: FlexDirection::Column,
+                                row_gap: px(4),
+                                ..default()
+                            },
+                        ));
+                    });
 
-        root.spawn((
-            SelectedDescriptionText,
-            Text::new(""),
-            TextFont::from_font_size(13.0),
-            TextColor(Color::srgb(0.80, 0.86, 0.94)),
-        ));
+                // Hover Preview & Diff Card
+                right
+                    .spawn((
+                        Node {
+                            flex_basis: percent(40),
+                            min_height: px(165),
+                            flex_direction: FlexDirection::Column,
+                            padding: UiRect::all(px(12)),
+                            row_gap: px(6),
+                            border: UiRect::all(px(1)),
+                            border_radius: BorderRadius::all(px(8)),
+                            ..default()
+                        },
+                        BorderColor::all(Color::srgba(0.95, 0.78, 0.42, 0.62)),
+                        BackgroundColor(Color::srgba(0.11, 0.14, 0.22, 0.94)),
+                    ))
+                    .with_children(|card| {
+                        card.spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: px(10),
+                            ..default()
+                        })
+                        .with_children(|hdr| {
+                            hdr.spawn((
+                                PreviewCardIcon,
+                                ImageNode::default(),
+                                Node {
+                                    width: px(48),
+                                    height: px(48),
+                                    flex_shrink: 0.0,
+                                    ..default()
+                                },
+                                Visibility::Hidden,
+                            ));
+                            hdr.spawn(Node {
+                                flex_direction: FlexDirection::Column,
+                                row_gap: px(2),
+                                ..default()
+                            })
+                            .with_children(|titles| {
+                                titles.spawn((
+                                    PreviewCardTitle,
+                                    Text::new("Hover an item to inspect"),
+                                    TextFont::from_font_size(16.0),
+                                    TextColor(Color::srgb(1.0, 0.90, 0.62)),
+                                ));
+                                titles.spawn((
+                                    PreviewCardMeta,
+                                    Text::new(""),
+                                    TextFont::from_font_size(12.0),
+                                    TextColor(Color::srgb(0.72, 0.86, 0.98)),
+                                ));
+                            });
+                        });
+                        card.spawn((
+                            PreviewCardDesc,
+                            Text::new(""),
+                            TextFont::from_font_size(12.0),
+                            TextColor(Color::srgb(0.84, 0.88, 0.94)),
+                        ));
+                        card.spawn((
+                            PreviewDiffContainer,
+                            Node {
+                                flex_direction: FlexDirection::Column,
+                                row_gap: px(2),
+                                ..default()
+                            },
+                        ));
+                    });
+            });
+        });
     });
 }
 
-pub(super) fn update_ui(
-    mut commands: Commands,
-    mut ui_state: ResMut<InventoryUiState>,
-    icons: Option<Res<ItemIcons>>,
-    players: Query<(Ref<'_, Inventory>, &Transform), With<Player>>,
+fn diff_color(delta: f64, invert: bool) -> Color {
+    let eff = if invert { -delta } else { delta };
+    if eff > 0.001 {
+        Color::srgb(0.46, 0.92, 0.62)
+    } else if eff < -0.001 {
+        Color::srgb(0.98, 0.50, 0.46)
+    } else {
+        Color::srgb(0.82, 0.86, 0.92)
+    }
+}
+
+fn fmt_delta_f(delta: f64, digits: usize) -> String {
+    if delta.abs() < 0.001 {
+        String::from("(=)")
+    } else if delta > 0.0 {
+        format!("(+{delta:.digits$})")
+    } else {
+        format!("({delta:.digits$})")
+    }
+}
+
+pub(super) fn update_hud_and_prompt(
+    ui_state: Res<InventoryUiState>,
+    nearby_prompt: Option<Res<NearbyPrompt>>,
+    players: Query<(&Inventory, &Transform), With<Player>>,
     chests: Query<(&Chest, &Transform)>,
-    mut hud_text: Query<
-        &mut Text,
-        (
-            With<EquipmentHudUi>,
-            Without<ChestPromptUi>,
-            Without<EquippedSummaryText>,
-            Without<SelectedDescriptionText>,
-        ),
-    >,
+    mut hud_text: Query<&mut Text, With<EquipmentHudUi>>,
     mut prompt_query: Query<
         (&mut Text, &mut Visibility),
-        (
-            With<ChestPromptUi>,
-            Without<EquipmentHudUi>,
-            Without<InventoryModalUi>,
-            Without<EquippedSummaryText>,
-            Without<SelectedDescriptionText>,
-        ),
+        (With<ChestPromptUi>, Without<EquipmentHudUi>),
     >,
     mut modal_vis: Query<&mut Visibility, (With<InventoryModalUi>, Without<ChestPromptUi>)>,
-    mut summary_text: Query<
-        &mut Text,
-        (
-            With<EquippedSummaryText>,
-            Without<EquipmentHudUi>,
-            Without<ChestPromptUi>,
-            Without<SelectedDescriptionText>,
-        ),
-    >,
-    mut desc_text: Query<
-        &mut Text,
-        (
-            With<SelectedDescriptionText>,
-            Without<EquipmentHudUi>,
-            Without<ChestPromptUi>,
-            Without<EquippedSummaryText>,
-        ),
-    >,
-    item_list_query: Query<(Entity, Option<&Children>), With<ItemListContainer>>,
-    slot_list_query: Query<(Entity, Option<&Children>), With<EquipmentSlotsContainer>>,
-    mut preview_visibility: Query<
-        &mut Visibility,
-        (
-            With<DragPreview>,
-            Without<ChestPromptUi>,
-            Without<InventoryModalUi>,
-        ),
-    >,
-    mut last_rendered_selection: Local<Option<usize>>,
 ) {
     let Ok((inventory, player_transform)) = players.single() else {
         return;
     };
 
-    // Update top-left compact HUD
-    let weapon_name = inventory.equipped_weapon.map_or("Unarmed", |w| w.name());
+    let main_name = inventory
+        .equipped_hands
+        .main_hand
+        .map_or("Unarmed", |w| w.short_name());
+    let off_name = if inventory
+        .equipped_hands
+        .is_off_hand_occupied_by_two_handed()
+        .is_some()
+    {
+        "(2H)"
+    } else {
+        inventory
+            .equipped_hands
+            .off_hand
+            .map_or("Empty", |o| o.short_name())
+    };
     let hud_label = format!(
-        "Weapon: {weapon_name}\nArmor: {:.1}  Warmth: {}  Bag: {}\n[E] Chest  [I/Tab] Inventory  [Q] Swap Sword",
+        "Main: {main_name}  |  Off: {off_name}\nArmor: {:.1}  Warmth: {}  Bag: {}\n[E] Interact  [I/Tab] Inventory  [Q] Swap Weapon",
         inventory.total_armor(),
         inventory.total_warmth(),
         inventory.items.len()
@@ -432,17 +590,16 @@ pub(super) fn update_ui(
         }
     }
 
-    // Update chest interaction prompt / toast notification
     let player_pos = player_transform.translation.truncate();
     let nearby_chest = chests
         .iter()
         .filter(|(chest, _)| !chest.opened)
         .filter_map(|(chest, transform)| {
             let d = player_pos.distance(transform.translation.truncate());
-            (d <= CHEST_INTERACT_RANGE).then_some((d, chest.label))
+            (d <= CHEST_INTERACT_RANGE).then_some((d, chest.label.as_str()))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, label)| label);
+        .map(|(_, label)| format!("[E] Open {label}"));
 
     for (mut text, mut visibility) in &mut prompt_query {
         if let Some(note) = &ui_state.notification {
@@ -450,10 +607,14 @@ pub(super) fn update_ui(
                 text.0.clone_from(note);
             }
             *visibility = Visibility::Visible;
-        } else if let Some(label) = nearby_chest {
-            let msg = format!("[E] Open {label}");
-            if text.0 != msg {
-                text.0.clone_from(&msg);
+        } else if let Some(chest_msg) = &nearby_chest {
+            if text.0 != *chest_msg {
+                text.0.clone_from(chest_msg);
+            }
+            *visibility = Visibility::Visible;
+        } else if let Some(other) = nearby_prompt.as_ref().and_then(|p| p.text.as_deref()) {
+            if text.0 != other {
+                text.0.clone_from(&other.to_string());
             }
             *visibility = Visibility::Visible;
         } else {
@@ -461,7 +622,6 @@ pub(super) fn update_ui(
         }
     }
 
-    // Toggle inventory modal visibility
     for mut vis in &mut modal_vis {
         *vis = if ui_state.open {
             Visibility::Visible
@@ -469,440 +629,470 @@ pub(super) fn update_ui(
             Visibility::Hidden
         };
     }
+}
 
+pub(super) fn update_paper_doll(
+    ui_state: Res<InventoryUiState>,
+    icons: Option<Res<ItemIcons>>,
+    hero_visuals: Option<Res<HeroVisualAssets>>,
+    players: Query<Ref<'_, Inventory>, With<Player>>,
+    mut doll_stats_text: Query<&mut Text, (With<PaperDollStatsText>, Without<SlotValueText>)>,
+    mut preview_base: Query<
+        &mut ImageNode,
+        (
+            With<HeroPreviewBase>,
+            Without<HeroPreviewClothing>,
+            Without<HeroPreviewHand>,
+            Without<SlotIcon>,
+        ),
+    >,
+    mut preview_clothing: Query<
+        (&HeroPreviewClothing, &mut ImageNode, &mut Visibility),
+        (
+            Without<HeroPreviewBase>,
+            Without<HeroPreviewHand>,
+            Without<SlotIcon>,
+        ),
+    >,
+    mut preview_hands: Query<
+        (&HeroPreviewHand, &mut ImageNode, &mut Visibility),
+        (
+            Without<HeroPreviewBase>,
+            Without<HeroPreviewClothing>,
+            Without<SlotIcon>,
+        ),
+    >,
+    mut slot_icons: Query<
+        (&SlotIcon, &mut ImageNode, &mut Visibility),
+        (
+            Without<HeroPreviewBase>,
+            Without<HeroPreviewClothing>,
+            Without<HeroPreviewHand>,
+        ),
+    >,
+    mut slot_texts: Query<(&SlotValueText, &mut Text), Without<PaperDollStatsText>>,
+    mut last_doll_dirty: Local<bool>,
+) {
     if !ui_state.open {
-        *last_rendered_selection = None;
-        if let Ok(mut visibility) = preview_visibility.single_mut() {
-            *visibility = Visibility::Hidden;
-        }
+        *last_doll_dirty = true;
         return;
     }
-
-    // Rebuild modal summary and list only when inventory or UI selection changed
-    if !inventory.is_changed() && *last_rendered_selection == Some(ui_state.selected_index) {
+    let Ok(inventory) = players.single() else {
+        return;
+    };
+    if !inventory.is_changed() && !*last_doll_dirty {
         return;
     }
-    if ui_state.dragging.take().is_some() {
-        if let Ok(mut visibility) = preview_visibility.single_mut() {
-            *visibility = Visibility::Hidden;
-        }
-    }
-    *last_rendered_selection = Some(ui_state.selected_index);
+    *last_doll_dirty = false;
 
-    let weapon_stats = inventory.equipped_weapon.map_or_else(
-        || String::from("Unarmed: Dmg 10, Reach 72"),
-        |weapon| {
-            let stats = weapon.stats();
-            format!("Dmg {:.0}, Reach {:.0}", stats.damage, stats.range)
-        },
-    );
-    let summary = format!(
-        "{weapon_stats}\nArmor: {:.1}   Warmth: {}",
+    let (_, stats) = inventory.effective_weapon_stats();
+    let doll_stats = format!(
+        "DMG {:.0}   Reach {:.0}   Armor {:.1}   Warmth {}",
+        stats.damage,
+        stats.range,
         inventory.total_armor(),
         inventory.total_warmth()
     );
-    for mut text in &mut summary_text {
-        if text.0 != summary {
-            text.0.clone_from(&summary);
-        }
+    for mut text in &mut doll_stats_text {
+        text.0 = doll_stats.clone();
     }
 
-    let footer = if let Some(&item) = inventory.items.get(ui_state.selected_index) {
-        format!(
-            "{} [{}]: {}   |   Drag to a slot or bag; click/Enter to toggle; I/Tab closes",
-            item.name(),
-            item.slot_label(),
-            item.description()
-        )
-    } else {
-        String::from("Your bag is empty. Open chests in the level with [E].   |   [I/Tab] Close")
-    };
-    for mut text in &mut desc_text {
-        if text.0 != footer {
-            text.0.clone_from(&footer);
-        }
-    }
-
-    let Ok((slots_container, slot_children)) = slot_list_query.single() else {
-        return;
-    };
-    if let Some(children) = slot_children {
-        for child in children.iter() {
-            commands.entity(child).despawn();
-        }
-    }
-    commands.entity(slots_container).with_children(|parent| {
-        for slot in EquipmentSlot::ALL {
-            let item = inventory.equipped_in(slot);
-            let mut row = parent.spawn((
-                EquipmentSlotUi(slot),
-                Node {
-                    min_height: px(38),
-                    flex_shrink: 0.0,
-                    align_items: AlignItems::Center,
-                    column_gap: px(8),
-                    padding: UiRect::axes(px(6), px(3)),
-                    border: UiRect::all(px(1)),
-                    border_radius: BorderRadius::all(px(4)),
-                    ..default()
+    if let Some(visuals) = &hero_visuals {
+        for mut img in &mut preview_base {
+            *img = ImageNode::from_atlas_image(
+                visuals.base_sheet.clone(),
+                TextureAtlas {
+                    layout: visuals.atlas_layout.clone(),
+                    index: 0,
                 },
-                BorderColor::all(Color::srgba(0.55, 0.72, 0.85, 0.7)),
-                BackgroundColor(Color::srgba(0.13, 0.21, 0.29, 0.95)),
-            ));
-            row.observe(drop_on_equipment)
-                .observe(drag_start)
-                .observe(drag_move)
-                .observe(drag_end)
-                .observe(drag_cancel);
-            if let Some(item) = item {
-                row.insert(DragSource::Equipped(slot, item)).observe(
-                    move |event: On<PointerClick>,
-                          mut players: Query<&mut Inventory, With<Player>>,
-                          mut state: ResMut<InventoryUiState>| {
-                        if event.button == PointerButton::Primary
-                            && state.open
-                            && state.dragging.is_none()
-                        {
-                            if let Ok(mut inventory) = players.single_mut() {
-                                if inventory.unequip_from(slot, item) {
-                                    state.show_notification(format!("Unequipped {}", item.name()));
-                                }
-                            }
-                        }
-                    },
-                );
-            }
-
-            row.with_children(|row| {
-                if let Some(item) = item {
-                    let icon = icons
-                        .as_ref()
-                        .and_then(|icons| icons.0.get(&item))
-                        .cloned()
-                        .unwrap_or_default();
-                    row.spawn((
-                        ImageNode::new(icon),
-                        Node {
-                            width: px(28),
-                            height: px(28),
-                            flex_shrink: 0.0,
-                            ..default()
-                        },
-                        Pickable::IGNORE,
-                    ));
-                }
-                row.spawn((
-                    Text::new(format!(
-                        "{}: {}",
-                        slot.label(),
-                        item.map_or("Empty", ItemId::name)
-                    )),
-                    TextFont::from_font_size(13.0),
-                    TextColor(Color::srgb(0.92, 0.95, 0.99)),
-                    Pickable::IGNORE,
-                ));
-            });
+            );
         }
-    });
-
-    let Ok((container, children)) = item_list_query.single() else {
-        return;
-    };
-    if let Some(children) = children {
-        for child in children.iter() {
-            commands.entity(child).despawn();
+        for (layer, mut img, mut vis) in &mut preview_clothing {
+            match inventory.equipped_clothing.get(layer.0) {
+                Some(item) => {
+                    if let Some(sheet) = visuals.clothing_sheets.get(&item) {
+                        *img = ImageNode::from_atlas_image(
+                            sheet.clone(),
+                            TextureAtlas {
+                                layout: visuals.atlas_layout.clone(),
+                                index: 0,
+                            },
+                        );
+                    }
+                    *vis = Visibility::Inherited;
+                }
+                None => *vis = Visibility::Hidden,
+            }
         }
     }
 
-    let items: Vec<(usize, ItemId, bool)> = inventory
-        .items
-        .iter()
-        .copied()
-        .enumerate()
-        .map(|(idx, item)| (idx, item, inventory.is_equipped(item)))
-        .collect();
-
-    commands.entity(container).with_children(|parent| {
-        for (idx, item, equipped) in items {
-            let selected = idx == ui_state.selected_index;
-            let bg = if selected {
-                Color::srgba(0.20, 0.34, 0.50, 0.96)
-            } else if equipped {
-                Color::srgba(0.14, 0.24, 0.34, 0.9)
-            } else {
-                Color::srgba(0.10, 0.14, 0.22, 0.85)
-            };
-            let border = if selected {
-                Color::srgba(0.98, 0.82, 0.36, 0.95)
-            } else if equipped {
-                Color::srgba(0.42, 0.84, 0.66, 0.75)
-            } else {
-                Color::srgba(0.35, 0.45, 0.58, 0.45)
-            };
-            let hotkey = if idx < 9 {
-                format!("[{}] ", idx + 1)
-            } else {
-                String::new()
-            };
-            let badge = if equipped { " [EQUIPPED]" } else { "" };
-            let icon_handle = icons
-                .as_ref()
-                .and_then(|res| res.0.get(&item).cloned())
-                .unwrap_or_default();
-
-            let row_text = format!("{hotkey}{} ({}){badge}", item.name(), item.slot_label());
-
-            parent
-                .spawn((
-                    Node {
-                        flex_direction: FlexDirection::Row,
-                        align_items: AlignItems::Center,
-                        column_gap: px(10),
-                        flex_shrink: 0.0,
-                        padding: UiRect::axes(px(8), px(6)),
-                        border: UiRect::all(px(1)),
-                        border_radius: BorderRadius::all(px(4)),
-                        ..default()
-                    },
-                    BorderColor::all(border),
-                    BackgroundColor(bg),
-                    DragSource::Bag(item),
-                ))
-                .observe(drag_start)
-                .observe(drag_move)
-                .observe(drag_end)
-                .observe(drag_cancel)
-                .observe(
-                    move |event: On<PointerClick>,
-                          mut players: Query<&mut Inventory, With<Player>>,
-                          mut state: ResMut<InventoryUiState>| {
-                        if event.button == PointerButton::Primary
-                            && state.open
-                            && state.dragging.is_none()
-                        {
-                            if let Ok(mut inv) = players.single_mut() {
-                                let was_equipped = inv.is_equipped(item);
-                                inv.toggle_equip(item);
-                                state.selected_index = idx;
-                                let verb = if was_equipped {
-                                    "Unequipped"
-                                } else {
-                                    "Equipped"
-                                };
-                                state.show_notification(format!("{verb} {}", item.name()));
-                            }
-                        }
-                    },
-                )
-                .with_children(|row| {
-                    row.spawn((
-                        ImageNode::new(icon_handle),
-                        Node {
-                            width: px(28),
-                            height: px(28),
-                            ..default()
-                        },
-                        Pickable::IGNORE,
-                    ));
-                    row.spawn((
-                        Text::new(row_text),
-                        TextFont::from_font_size(14.0),
-                        TextColor(if equipped {
-                            Color::srgb(0.84, 1.0, 0.88)
-                        } else {
-                            Color::srgb(0.92, 0.95, 1.0)
-                        }),
-                        Pickable::IGNORE,
-                    ));
-                });
+    for (hand_layer, mut img, mut vis) in &mut preview_hands {
+        let item = match hand_layer.0 {
+            HandSlot::MainHand => inventory.equipped_hands.main_hand,
+            HandSlot::OffHand => inventory.equipped_hands.off_hand,
+        };
+        match item {
+            Some(h) => {
+                if let Some(hndl) = icons
+                    .as_ref()
+                    .and_then(|res| res.0.get(&ItemId::Hand(h)).cloned())
+                {
+                    img.image = hndl;
+                }
+                *vis = Visibility::Inherited;
+            }
+            None => *vis = Visibility::Hidden,
         }
-    });
+    }
+
+    for (slot_icon, mut img, mut vis) in &mut slot_icons {
+        let (item_opt, dimmed) = match slot_icon.0 {
+            EquipSlotId::Clothing(s) => {
+                (inventory.equipped_clothing.get(s).map(ItemId::Clothing), false)
+            }
+            EquipSlotId::Hand(HandSlot::MainHand) => {
+                (inventory.equipped_hands.main_hand.map(ItemId::Hand), false)
+            }
+            EquipSlotId::Hand(HandSlot::OffHand) => {
+                if let Some(two_h) = inventory.equipped_hands.is_off_hand_occupied_by_two_handed() {
+                    (Some(ItemId::Hand(two_h)), true)
+                } else {
+                    (inventory.equipped_hands.off_hand.map(ItemId::Hand), false)
+                }
+            }
+        };
+        match item_opt {
+            Some(id) => {
+                if let Some(hndl) = icons.as_ref().and_then(|res| res.0.get(&id).cloned()) {
+                    img.image = hndl;
+                }
+                img.color = if dimmed {
+                    Color::srgba(1.0, 1.0, 1.0, 0.42)
+                } else {
+                    Color::WHITE
+                };
+                *vis = Visibility::Inherited;
+            }
+            None => *vis = Visibility::Hidden,
+        }
+    }
+
+    for (slot_text, mut text) in &mut slot_texts {
+        text.0 = match slot_text.0 {
+            EquipSlotId::Clothing(s) => inventory
+                .equipped_clothing
+                .get(s)
+                .map_or("Empty", |c| c.short_name())
+                .to_string(),
+            EquipSlotId::Hand(HandSlot::MainHand) => inventory
+                .equipped_hands
+                .main_hand
+                .map_or("Unarmed", |h| h.short_name())
+                .to_string(),
+            EquipSlotId::Hand(HandSlot::OffHand) => {
+                if inventory
+                    .equipped_hands
+                    .is_off_hand_occupied_by_two_handed()
+                    .is_some()
+                {
+                    "2H Occupied".to_string()
+                } else {
+                    inventory
+                        .equipped_hands
+                        .off_hand
+                        .map_or("Empty", |h| h.short_name())
+                        .to_string()
+                }
+            }
+        };
+    }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{inventory::ClothingItem, GameLevel};
-    use bevy::{
-        camera::NormalizedRenderTarget,
-        picking::{
-            backend::HitData,
-            events::Pointer,
-            pointer::{Location, PointerId},
-        },
+pub(super) fn update_bag_and_preview(
+    mut commands: Commands,
+    ui_state: Res<InventoryUiState>,
+    icons: Option<Res<ItemIcons>>,
+    players: Query<Ref<'_, Inventory>, With<Player>>,
+    item_list_query: Query<(Entity, Option<&Children>), With<ItemListContainer>>,
+    mut card_icon: Query<(&mut ImageNode, &mut Visibility), With<PreviewCardIcon>>,
+    mut card_title: Query<
+        &mut Text,
+        (
+            With<PreviewCardTitle>,
+            Without<PreviewCardMeta>,
+            Without<PreviewCardDesc>,
+        ),
+    >,
+    mut card_meta: Query<
+        &mut Text,
+        (
+            With<PreviewCardMeta>,
+            Without<PreviewCardTitle>,
+            Without<PreviewCardDesc>,
+        ),
+    >,
+    mut card_desc: Query<
+        &mut Text,
+        (
+            With<PreviewCardDesc>,
+            Without<PreviewCardTitle>,
+            Without<PreviewCardMeta>,
+        ),
+    >,
+    diff_container_query: Query<(Entity, Option<&Children>), With<PreviewDiffContainer>>,
+    mut last_rendered_selection: Local<Option<usize>>,
+    mut last_rendered_preview: Local<Option<(ItemId, bool)>>,
+) {
+    if !ui_state.open {
+        *last_rendered_selection = None;
+        *last_rendered_preview = None;
+        return;
+    }
+    let Ok(inventory) = players.single() else {
+        return;
     };
-    use std::time::Duration;
 
-    fn pointer() -> Pointer {
-        Pointer::new(
-            PointerId::Mouse,
-            Location {
-                target: NormalizedRenderTarget::None {
-                    width: 800,
-                    height: 600,
-                },
-                position: Vec2::new(100.0, 100.0),
-            },
-        )
+    // Rebuild Owned Gear rows ONLY when inventory or keyboard selection changed
+    // (NEVER on hover or notification timer ticks!)
+    if inventory.is_changed() || *last_rendered_selection != Some(ui_state.selected_index) {
+        *last_rendered_selection = Some(ui_state.selected_index);
+        if let Ok((container, children)) = item_list_query.single() {
+            if let Some(children) = children {
+                for child in children.iter() {
+                    commands.entity(child).despawn();
+                }
+            }
+
+            let items: Vec<(usize, ItemId, bool)> = inventory
+                .items
+                .iter()
+                .copied()
+                .enumerate()
+                .map(|(idx, item)| (idx, item, inventory.is_equipped(item)))
+                .collect();
+
+            commands.entity(container).with_children(|parent| {
+                for (idx, item, equipped) in items {
+                    let selected = idx == ui_state.selected_index;
+                    let bg = if selected {
+                        Color::srgba(0.20, 0.34, 0.50, 0.96)
+                    } else if equipped {
+                        Color::srgba(0.14, 0.24, 0.34, 0.90)
+                    } else {
+                        Color::srgba(0.10, 0.14, 0.22, 0.85)
+                    };
+                    let border = if selected {
+                        Color::srgba(0.98, 0.82, 0.36, 0.95)
+                    } else if equipped {
+                        Color::srgba(0.42, 0.84, 0.66, 0.78)
+                    } else {
+                        Color::srgba(0.35, 0.45, 0.58, 0.45)
+                    };
+                    let hotkey = if idx < 9 {
+                        format!("[{}] ", idx + 1)
+                    } else {
+                        String::new()
+                    };
+                    let badge = if equipped { " [EQUIPPED]" } else { "" };
+                    let icon_handle = icons
+                        .as_ref()
+                        .and_then(|res| res.0.get(&item).cloned())
+                        .unwrap_or_default();
+                    let row_text = format!("{hotkey}{} ({}){badge}", item.name(), item.slot_label());
+
+                    parent
+                        .spawn((
+                            Node {
+                                flex_direction: FlexDirection::Row,
+                                align_items: AlignItems::Center,
+                                column_gap: px(10),
+                                padding: UiRect::axes(px(8), px(5)),
+                                border: UiRect::all(px(1)),
+                                border_radius: BorderRadius::all(px(4)),
+                                ..default()
+                            },
+                            BorderColor::all(border),
+                            BackgroundColor(bg),
+                        ))
+                        .observe(
+                            move |_: On<PointerOver>, mut state: ResMut<InventoryUiState>| {
+                                state.hovered_item = Some(item);
+                            },
+                        )
+                        .observe(
+                            move |_: On<PointerOut>, mut state: ResMut<InventoryUiState>| {
+                                if state.hovered_item == Some(item) {
+                                    state.hovered_item = None;
+                                }
+                            },
+                        )
+                        .observe(
+                            move |_: On<PointerClick>,
+                                  mut players: Query<&mut Inventory, With<Player>>,
+                                  mut state: ResMut<InventoryUiState>| {
+                                if let Ok(mut inv) = players.single_mut() {
+                                    let was_equipped = inv.is_equipped(item);
+                                    inv.toggle_equip(item);
+                                    state.selected_index = idx;
+                                    let verb = if was_equipped {
+                                        "Unequipped"
+                                    } else {
+                                        "Equipped"
+                                    };
+                                    state.show_notification(format!("{verb} {}", item.name()));
+                                }
+                            },
+                        )
+                        .with_children(|row| {
+                            row.spawn((
+                                ImageNode::new(icon_handle),
+                                Node {
+                                    width: px(28),
+                                    height: px(28),
+                                    flex_shrink: 0.0,
+                                    ..default()
+                                },
+                            ));
+                            row.spawn((
+                                Text::new(row_text),
+                                TextFont::from_font_size(13.0),
+                                TextColor(if equipped {
+                                    Color::srgb(0.84, 1.0, 0.88)
+                                } else {
+                                    Color::srgb(0.92, 0.95, 1.0)
+                                }),
+                            ));
+                        });
+                }
+            });
+        }
     }
 
-    fn hit() -> HitData {
-        HitData::new(Entity::PLACEHOLDER, 0.0, None, None)
+    // Update Hover Preview & Attribute Diff Card ONLY when inspected item or inventory changes
+    let inspected = ui_state
+        .hovered_item
+        .or_else(|| inventory.items.get(ui_state.selected_index).copied());
+    let key = inspected.map(|id| (id, inventory.is_equipped(id)));
+    if !inventory.is_changed() && *last_rendered_preview == key {
+        return;
+    }
+    *last_rendered_preview = key;
+
+    let Some(item) = inspected else {
+        for (_, mut vis) in &mut card_icon {
+            *vis = Visibility::Hidden;
+        }
+        for mut t in &mut card_title {
+            t.0 = "Bag is empty".to_string();
+        }
+        for mut t in &mut card_meta {
+            t.0 = String::new();
+        }
+        for mut t in &mut card_desc {
+            t.0 = "Open chests or complete quests in Hearthstead Crossing to collect gear.".to_string();
+        }
+        if let Ok((_, children)) = diff_container_query.single() {
+            if let Some(children) = children {
+                for child in children.iter() {
+                    commands.entity(child).despawn();
+                }
+            }
+        }
+        return;
+    };
+
+    let cmp = inventory.compare_item(item);
+    for (mut img, mut vis) in &mut card_icon {
+        if let Some(hndl) = icons.as_ref().and_then(|res| res.0.get(&item).cloned()) {
+            img.image = hndl;
+        }
+        *vis = Visibility::Inherited;
+    }
+    for mut t in &mut card_title {
+        t.0 = item.name().to_string();
+    }
+    for mut t in &mut card_meta {
+        t.0 = if cmp.is_equipped {
+            format!("{}  •  Currently Equipped", item.slot_label())
+        } else {
+            format!("{}  •  vs. {}", item.slot_label(), cmp.equipped_label)
+        };
+    }
+    for mut t in &mut card_desc {
+        t.0 = item.description().to_string();
     }
 
-    fn start(world: &mut World, source: Entity) {
-        world.trigger(PointerDragStart {
-            entity: source,
-            pointer: pointer(),
-            button: PointerButton::Primary,
-            hit: hit(),
+    let mut stat_lines: Vec<(String, Color)> = Vec::new();
+    let a = cmp.item_attrs;
+    if a.damage > 0.0 || cmp.damage_delta.abs() > 0.001 {
+        stat_lines.push((
+            format!("Damage: {:.0} {}", a.damage, fmt_delta_f(cmp.damage_delta, 0)),
+            diff_color(cmp.damage_delta, false),
+        ));
+    }
+    if a.range > 0.0 || cmp.range_delta.abs() > 0.001 {
+        stat_lines.push((
+            format!("Reach: {:.0} {}", a.range, fmt_delta_f(cmp.range_delta as f64, 0)),
+            diff_color(cmp.range_delta as f64, false),
+        ));
+    }
+    if a.swing_arc > 0.0 || cmp.arc_delta.abs() > 0.001 {
+        stat_lines.push((
+            format!("Cleave Arc: {:.2} {}", a.swing_arc, fmt_delta_f(cmp.arc_delta as f64, 2)),
+            diff_color(cmp.arc_delta as f64, false),
+        ));
+    }
+    if a.swing_duration > 0.0 || cmp.swing_delta.abs() > 0.001 {
+        stat_lines.push((
+            format!(
+                "Swing Time: {:.2}s {}",
+                a.swing_duration,
+                fmt_delta_f(cmp.swing_delta as f64, 2)
+            ),
+            diff_color(cmp.swing_delta as f64, true),
+        ));
+    }
+    if a.reach_bonus > 0.0 || cmp.reach_bonus_delta.abs() > 0.001 {
+        stat_lines.push((
+            format!(
+                "Reach Bonus: +{:.0} {}",
+                a.reach_bonus,
+                fmt_delta_f(cmp.reach_bonus_delta as f64, 0)
+            ),
+            diff_color(cmp.reach_bonus_delta as f64, false),
+        ));
+    }
+    if a.armor > 0.0 || cmp.armor_delta.abs() > 0.001 {
+        stat_lines.push((
+            format!("Armor: {:.1} {}", a.armor, fmt_delta_f(cmp.armor_delta, 1)),
+            diff_color(cmp.armor_delta, false),
+        ));
+    }
+    if a.warmth != 0 || cmp.warmth_delta != 0 {
+        stat_lines.push((
+            format!(
+                "Warmth: {} {}",
+                a.warmth,
+                fmt_delta_f(cmp.warmth_delta as f64, 0)
+            ),
+            diff_color(cmp.warmth_delta as f64, false),
+        ));
+    }
+
+    if let Ok((container, children)) = diff_container_query.single() {
+        if let Some(children) = children {
+            for child in children.iter() {
+                commands.entity(child).despawn();
+            }
+        }
+        commands.entity(container).with_children(|parent| {
+            for (line, color) in stat_lines {
+                parent.spawn((
+                    Text::new(line),
+                    TextFont::from_font_size(13.0),
+                    TextColor(color),
+                ));
+            }
         });
-    }
-
-    fn drop_and_end(world: &mut World, source: Entity, target: Entity) {
-        world.trigger(PointerDragDrop {
-            entity: target,
-            pointer: pointer(),
-            button: PointerButton::Primary,
-            dropped: source,
-            hit: hit(),
-        });
-        world.trigger(PointerDragEnd {
-            entity: source,
-            pointer: pointer(),
-            button: PointerButton::Primary,
-            distance: Vec2::new(10.0, 10.0),
-        });
-    }
-
-    fn bag_item(world: &mut World, item: ItemId) -> Entity {
-        world
-            .query::<(Entity, &DragSource)>()
-            .iter(world)
-            .find_map(|(entity, source)| {
-                matches!(source, DragSource::Bag(found) if *found == item).then_some(entity)
-            })
-            .unwrap()
-    }
-
-    fn slot(world: &mut World, target: EquipmentSlot) -> Entity {
-        world
-            .query::<(Entity, &EquipmentSlotUi)>()
-            .iter(world)
-            .find_map(|(entity, slot)| (slot.0 == target).then_some(entity))
-            .unwrap()
-    }
-
-    #[test]
-    fn dragging_equips_swaps_rejects_mismatches_and_unequips_to_bag() {
-        let mut app = App::new();
-        app.world_mut().register_component::<Window>();
-        app.init_resource::<InventoryUiState>()
-            .add_systems(Startup, setup_ui)
-            .add_systems(Update, update_ui);
-        let mut inventory = Inventory::starter(&GameLevel::Test);
-        let first = ItemId::Clothing(ClothingItem::FrostfurParka);
-        let second = ItemId::Clothing(ClothingItem::CrimsonBearcloak);
-        inventory.add_item(first);
-        inventory.add_item(second);
-        let player = app
-            .world_mut()
-            .spawn((
-                Player::new(&GameLevel::Test),
-                inventory,
-                Transform::default(),
-            ))
-            .id();
-        app.world_mut().resource_mut::<InventoryUiState>().open = true;
-        app.update();
-
-        let source = bag_item(app.world_mut(), first);
-        let wrong_slot = slot(app.world_mut(), EquipmentSlot::Weapon);
-        start(app.world_mut(), source);
-        app.update();
-        assert_eq!(
-            app.world().resource::<InventoryUiState>().dragging,
-            Some(source)
-        );
-        app.world_mut().trigger(PointerClick {
-            entity: source,
-            pointer: pointer(),
-            button: PointerButton::Primary,
-            hit: hit(),
-            duration: Duration::from_millis(100),
-            count: 1,
-        });
-        drop_and_end(app.world_mut(), source, wrong_slot);
-        assert_eq!(
-            app.world()
-                .get::<Inventory>(player)
-                .unwrap()
-                .equipped_in(first.slot()),
-            None
-        );
-        assert!(app
-            .world()
-            .resource::<InventoryUiState>()
-            .notification
-            .as_ref()
-            .unwrap()
-            .contains("belongs in"));
-        app.update();
-
-        let source = bag_item(app.world_mut(), first);
-        let target = slot(app.world_mut(), first.slot());
-        start(app.world_mut(), source);
-        drop_and_end(app.world_mut(), source, target);
-        assert_eq!(
-            app.world()
-                .get::<Inventory>(player)
-                .unwrap()
-                .equipped_in(first.slot()),
-            Some(first)
-        );
-        app.update();
-
-        let source = bag_item(app.world_mut(), second);
-        let target = slot(app.world_mut(), second.slot());
-        start(app.world_mut(), source);
-        drop_and_end(app.world_mut(), source, target);
-        let inventory = app.world().get::<Inventory>(player).unwrap();
-        assert_eq!(inventory.equipped_in(second.slot()), Some(second));
-        assert!(inventory.items.contains(&first));
-        app.update();
-
-        let source = slot(app.world_mut(), second.slot());
-        let bag_row = bag_item(app.world_mut(), first);
-        start(app.world_mut(), source);
-        assert_eq!(
-            app.world().resource::<InventoryUiState>().dragging,
-            Some(source)
-        );
-        drop_and_end(app.world_mut(), source, bag_row);
-        let inventory = app.world().get::<Inventory>(player).unwrap();
-        assert_eq!(inventory.equipped_in(second.slot()), None);
-        assert!(inventory.items.contains(&second));
-        app.update();
-
-        let source = bag_item(app.world_mut(), first);
-        start(app.world_mut(), source);
-        let preview = app
-            .world_mut()
-            .query_filtered::<Entity, With<DragPreview>>()
-            .single(app.world())
-            .unwrap();
-        assert_eq!(
-            *app.world().get::<Visibility>(preview).unwrap(),
-            Visibility::Visible
-        );
-        app.world_mut()
-            .resource_mut::<InventoryUiState>()
-            .selected_index = 1;
-        app.update();
-        assert_eq!(
-            *app.world().get::<Visibility>(preview).unwrap(),
-            Visibility::Hidden
-        );
-        assert_eq!(app.world().resource::<InventoryUiState>().dragging, None);
     }
 }

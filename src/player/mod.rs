@@ -6,15 +6,16 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 
-use crate::inventory::{ClothingItem, ClothingSlot, Inventory, SwordVariant};
+use crate::inventory::{ClothingItem, ClothingSlot, HandItem, Inventory};
 use crate::GameLevel;
 
 pub(crate) use attack::{attack, spawn_hit_effect, Attackable, TrainingDummy};
 pub(crate) use movement::move_player;
 
+pub const HERO_NAME: &str = "Cassian";
 pub const HERO_ATLAS_COLUMNS: u32 = 18;
 pub const HERO_ATLAS_ROWS: u32 = 4;
-pub const HERO_FRAME_SIZE: u32 = 48;
+pub const HERO_FRAME_SIZE: u32 = 64;
 
 #[derive(Debug, PartialEq)]
 pub enum Health {
@@ -28,10 +29,16 @@ impl Health {
             *health = (*health - amount).max(0.0);
         }
     }
+
+    pub(crate) fn heal_full(&mut self) {
+        if let Self::Finite(health) = self {
+            *health = 100.0;
+        }
+    }
 }
 
 #[derive(Component, Debug)]
-pub struct Name(String);
+pub struct Name(pub String);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerStatus {
@@ -116,7 +123,7 @@ impl Player {
                 GameLevel::Ron(_) => Health::Finite(100.0),
                 GameLevel::Test => Health::Infinite,
             },
-            name: Name(String::from("Default name")),
+            name: Name(String::from(HERO_NAME)),
             status: PlayerStatus::Idle,
             direction: Direction::Down,
             action: None,
@@ -128,11 +135,6 @@ impl Player {
             secs.max(0.12),
             TimerMode::Once,
         )));
-    }
-
-    #[allow(dead_code)]
-    pub fn trigger_attack(&mut self) {
-        self.trigger_attack_duration(0.24);
     }
 
     pub fn trigger_interact(&mut self) {
@@ -170,8 +172,10 @@ pub(crate) struct AnimationTimer(Timer);
 pub struct ClothingLayerSprite(pub ClothingSlot);
 
 #[derive(Resource)]
-pub struct HeroClothingAssets {
-    pub sheets: HashMap<ClothingItem, Handle<Image>>,
+pub struct HeroVisualAssets {
+    pub base_sheet: Handle<Image>,
+    pub atlas_layout: Handle<TextureAtlasLayout>,
+    pub clothing_sheets: HashMap<ClothingItem, Handle<Image>>,
 }
 
 #[derive(Component)]
@@ -180,8 +184,8 @@ struct HealthUi;
 fn update_health_ui(player: Query<&Player>, mut labels: Query<&mut Text, With<HealthUi>>) {
     if let Ok(player) = player.single() {
         let label = match player.health {
-            Health::Finite(health) => format!("Health: {health}"),
-            Health::Infinite => String::from("Health: Infinite"),
+            Health::Finite(health) => format!("{} — Health: {health:.0}", player.name.0),
+            Health::Infinite => format!("{} — Health: Infinite", player.name.0),
         };
         for mut text in &mut labels {
             if text.0 != label {
@@ -253,12 +257,9 @@ pub(crate) fn player_animations(
 }
 
 pub(crate) fn sync_clothing_layers(
-    clothing_assets: Option<Res<HeroClothingAssets>>,
+    visual_assets: Option<Res<HeroVisualAssets>>,
     players: Query<(&Sprite, &Inventory), (With<Player>, Without<ClothingLayerSprite>)>,
-    mut layers: Query<
-        (&ClothingLayerSprite, &mut Sprite, &mut Visibility),
-        Without<Player>,
-    >,
+    mut layers: Query<(&ClothingLayerSprite, &mut Sprite, &mut Visibility), Without<Player>>,
 ) {
     let Ok((player_sprite, inventory)) = players.single() else {
         return;
@@ -275,8 +276,8 @@ pub(crate) fn sync_clothing_layers(
         match inventory.equipped_clothing.get(layer.0) {
             Some(item) => {
                 *visibility = Visibility::Inherited;
-                if let Some(assets) = &clothing_assets {
-                    if let Some(handle) = assets.sheets.get(&item) {
+                if let Some(assets) = &visual_assets {
+                    if let Some(handle) = assets.clothing_sheets.get(&item) {
                         if sprite.image != *handle {
                             sprite.image = handle.clone();
                         }
@@ -306,25 +307,25 @@ fn setup(
     mut texture_atlases: ResMut<Assets<TextureAtlasLayout>>,
     level: Res<GameLevel>,
 ) {
-    let texture_handle = asset_server.load("player/spritesheet.png");
+    let base_sheet = asset_server.load("player/spritesheet.png");
     commands.insert_resource(attack::AttackAssets {
-        frostbrand: asset_server.load(SwordVariant::Frostbrand.asset_path()),
-        ember_claymore: asset_server.load(SwordVariant::EmberClaymore.asset_path()),
+        frostbrand: asset_server.load(HandItem::Frostbrand.icon_path()),
+        viking_bearded_axe: asset_server.load(HandItem::VikingBeardedAxe.icon_path()),
+        ember_claymore: asset_server.load(HandItem::EmberClaymore.icon_path()),
     });
 
-    let mut sheets = HashMap::new();
+    let mut clothing_sheets = HashMap::new();
     for item in ClothingItem::ALL {
-        sheets.insert(item, asset_server.load(item.sheet_path()));
+        clothing_sheets.insert(item, asset_server.load(item.sheet_path()));
     }
 
-    let texture_atlas = TextureAtlasLayout::from_grid(
+    let atlas_layout = texture_atlases.add(TextureAtlasLayout::from_grid(
         UVec2::splat(HERO_FRAME_SIZE),
         HERO_ATLAS_COLUMNS,
         HERO_ATLAS_ROWS,
         None,
         None,
-    );
-    let texture_atlas_handle = texture_atlases.add(texture_atlas);
+    ));
 
     let player = Player::new(&level);
     let inventory = Inventory::starter(&level);
@@ -332,9 +333,9 @@ fn setup(
     let player_entity = commands
         .spawn((
             Sprite::from_atlas_image(
-                texture_handle,
+                base_sheet.clone(),
                 TextureAtlas {
-                    layout: texture_atlas_handle.clone(),
+                    layout: atlas_layout.clone(),
                     index: 0,
                 },
             ),
@@ -351,7 +352,7 @@ fn setup(
     for slot in ClothingSlot::ALL {
         let equipped = inventory.equipped_clothing.get(slot);
         let initial_image = equipped
-            .and_then(|item| sheets.get(&item).cloned())
+            .and_then(|item| clothing_sheets.get(&item).cloned())
             .unwrap_or_default();
         let visibility = if equipped.is_some() {
             Visibility::Inherited
@@ -364,7 +365,7 @@ fn setup(
             Sprite::from_atlas_image(
                 initial_image,
                 TextureAtlas {
-                    layout: texture_atlas_handle.clone(),
+                    layout: atlas_layout.clone(),
                     index: 0,
                 },
             ),
@@ -373,7 +374,11 @@ fn setup(
         ));
     }
 
-    commands.insert_resource(HeroClothingAssets { sheets });
+    commands.insert_resource(HeroVisualAssets {
+        base_sheet,
+        atlas_layout,
+        clothing_sheets,
+    });
 
     commands.spawn((
         HealthUi,
@@ -383,9 +388,12 @@ fn setup(
             top: px(12),
             left: px(12),
             padding: UiRect::all(px(8)),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(6)),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
+        BorderColor::all(Color::srgba(0.62, 0.78, 0.94, 0.5)),
+        BackgroundColor(Color::srgba(0.06, 0.08, 0.14, 0.82)),
     ));
 }
 
@@ -419,16 +427,20 @@ mod tests {
     }
 
     #[test]
-    fn setup_selects_health_for_each_level() {
+    fn hero_is_named_cassian_and_setup_selects_health_for_each_level() {
         use bevy::asset::{AssetApp, AssetPlugin};
 
         for (level, expected, label) in [
             (
                 GameLevel::Ron("levels/intro.ron".into()),
                 Health::Finite(90.0),
-                "Health: 90",
+                "Cassian — Health: 90",
             ),
-            (GameLevel::Test, Health::Infinite, "Health: Infinite"),
+            (
+                GameLevel::Test,
+                Health::Infinite,
+                "Cassian — Health: Infinite",
+            ),
         ] {
             let mut app = App::new();
             app.add_plugins((MinimalPlugins, AssetPlugin::default()))
@@ -443,6 +455,7 @@ mod tests {
                 let world = app.world_mut();
                 let mut query = world.query::<&mut Player>();
                 let mut player = query.single_mut(world).unwrap();
+                assert_eq!(player.name.0, "Cassian");
                 player.health.damage(10.0);
                 assert_eq!(player.health, expected);
             }
@@ -454,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn setup_spawns_six_clothing_layers_in_ascending_z_order_and_syncs() {
+    fn setup_spawns_seven_clothing_layers_in_ascending_z_order_and_syncs() {
         use bevy::asset::{AssetApp, AssetPlugin};
 
         let mut app = App::new();
@@ -471,26 +484,31 @@ mod tests {
         let mut layers: Vec<_> = layer_q
             .iter(world)
             .map(|(slot, transform, vis, sprite)| {
-                (slot.0, transform.translation.z, *vis, sprite.texture_atlas.as_ref().unwrap().index)
+                (
+                    slot.0,
+                    transform.translation.z,
+                    *vis,
+                    sprite.texture_atlas.as_ref().unwrap().index,
+                )
             })
             .collect();
         layers.sort_by_key(|(slot, _, _, _)| *slot);
-        assert_eq!(layers.len(), 6);
+        assert_eq!(layers.len(), 7);
         for pair in layers.windows(2) {
             assert!(pair[0].1 < pair[1].1);
         }
-        // Test level starts with trousers, boots and tunic, but no mail, coat or headgear.
+
         let vis_for = |target: ClothingSlot| {
             layers.iter().find(|(s, _, _, _)| *s == target).unwrap().2
         };
         assert_eq!(vis_for(ClothingSlot::Trousers), Visibility::Inherited);
-        assert_eq!(vis_for(ClothingSlot::Boots), Visibility::Inherited);
-        assert_eq!(vis_for(ClothingSlot::Tunic), Visibility::Inherited);
-        assert_eq!(vis_for(ClothingSlot::Mail), Visibility::Hidden);
-        assert_eq!(vis_for(ClothingSlot::Coat), Visibility::Hidden);
-        assert_eq!(vis_for(ClothingSlot::Headgear), Visibility::Hidden);
+        assert_eq!(vis_for(ClothingSlot::Shoes), Visibility::Inherited);
+        assert_eq!(vis_for(ClothingSlot::BaseLayer), Visibility::Inherited);
+        assert_eq!(vis_for(ClothingSlot::MidLayer), Visibility::Hidden);
+        assert_eq!(vis_for(ClothingSlot::OuterLayer), Visibility::Hidden);
+        assert_eq!(vis_for(ClothingSlot::Gloves), Visibility::Hidden);
+        assert_eq!(vis_for(ClothingSlot::Helmet), Visibility::Hidden);
 
-        // Equip mail and a coat, then verify layer visibility and animation frames.
         {
             let mut pq = world.query::<(&mut Player, &mut Inventory)>();
             let (mut player, mut inv) = pq.single_mut(world).unwrap();
@@ -498,7 +516,7 @@ mod tests {
             player.status = PlayerStatus::Running;
             inv.loot_items(&[
                 crate::inventory::ItemId::Clothing(ClothingItem::CrimsonBearcloak),
-                crate::inventory::ItemId::Clothing(ClothingItem::ChainmailHauberk),
+                crate::inventory::ItemId::Clothing(ClothingItem::IronGauntlets),
             ]);
         }
         app.update();
@@ -519,7 +537,7 @@ mod tests {
             assert_eq!(sprite.texture_atlas.as_ref().unwrap().index, expected_index);
             if matches!(
                 layer.0,
-                ClothingSlot::Coat | ClothingSlot::Mail | ClothingSlot::Tunic
+                ClothingSlot::OuterLayer | ClothingSlot::Gloves
             ) {
                 assert_eq!(*vis, Visibility::Inherited);
             }
@@ -630,7 +648,6 @@ mod tests {
                 .index
         };
 
-        // Idle snaps to row 1 (18), col 0
         app.update();
         assert_eq!(atlas_idx(&app), 18);
         app.world_mut()
@@ -639,7 +656,6 @@ mod tests {
         app.update();
         assert_eq!(atlas_idx(&app), 19);
 
-        // Walking snaps to row 1, col 4 and advances
         app.world_mut().get_mut::<Player>(entity).unwrap().status = PlayerStatus::Walking;
         app.update();
         assert_eq!(atlas_idx(&app), 22);
@@ -649,12 +665,10 @@ mod tests {
         app.update();
         assert_eq!(atlas_idx(&app), 23);
 
-        // Running snaps to row 1, col 8
         app.world_mut().get_mut::<Player>(entity).unwrap().status = PlayerStatus::Running;
         app.update();
         assert_eq!(atlas_idx(&app), 26);
 
-        // Attack plays cols 12..15 then returns to locomotion
         app.world_mut()
             .get_mut::<Player>(entity)
             .unwrap()
@@ -676,7 +690,6 @@ mod tests {
         assert!(app.world().get::<Player>(entity).unwrap().action.is_none());
         assert_eq!(atlas_idx(&app), 26);
 
-        // Interact plays cols 15..17
         app.world_mut()
             .get_mut::<Player>(entity)
             .unwrap()
@@ -692,7 +705,6 @@ mod tests {
         app.update();
         assert_eq!(atlas_idx(&app), 18 + 16);
 
-        // Hurt plays col 17
         app.world_mut()
             .get_mut::<Player>(entity)
             .unwrap()

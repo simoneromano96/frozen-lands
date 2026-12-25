@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 
-use crate::inventory::{Inventory, SwordVariant, WeaponStats};
+use crate::inventory::{HandItem, Inventory, WeaponStats};
+use crate::quest::{ActiveDialog, QuestJournal};
 
 use super::{Direction, Player};
 
@@ -15,6 +16,7 @@ pub(crate) struct TrainingDummy {
 #[derive(Resource)]
 pub(crate) struct AttackAssets {
     pub frostbrand: Handle<Image>,
+    pub viking_bearded_axe: Handle<Image>,
     pub ember_claymore: Handle<Image>,
 }
 
@@ -62,6 +64,8 @@ pub(crate) fn spawn_hit_effect(commands: &mut Commands, position: Vec2, color: C
 pub(crate) fn attack(
     mut commands: Commands,
     keyboard: Res<ButtonInput<KeyCode>>,
+    dialog: Option<Res<ActiveDialog>>,
+    mut quest_journal: Option<ResMut<QuestJournal>>,
     mut player: Query<(&mut Player, &Transform, Option<&Inventory>)>,
     mut targets: Query<
         (Entity, &Transform, Option<&mut TrainingDummy>),
@@ -69,22 +73,21 @@ pub(crate) fn attack(
     >,
     assets: Option<Res<AttackAssets>>,
 ) {
-    if !keyboard.just_pressed(KeyCode::Space) {
+    if dialog.is_some() || !keyboard.just_pressed(KeyCode::Space) {
         return;
     }
     let Ok((mut player, transform, inventory)) = player.single_mut() else {
         return;
     };
 
-    let (active_sword, stats) = match inventory {
-        Some(inv) => match inv.equipped_weapon {
-            Some(sword) => (Some(sword), sword.stats()),
-            None => (None, WeaponStats::unarmed()),
-        },
+    let (active_weapon, stats) = match inventory {
+        Some(inv) => inv.effective_weapon_stats(),
         // Default to Frostbrand in minimal unit tests that spawn Player without Inventory
         None => (
-            Some(SwordVariant::Frostbrand),
-            SwordVariant::Frostbrand.stats(),
+            Some(HandItem::Frostbrand),
+            HandItem::Frostbrand
+                .weapon_stats()
+                .unwrap_or_else(WeaponStats::unarmed),
         ),
     };
 
@@ -108,6 +111,9 @@ pub(crate) fn attack(
                 dummy.hit_flash = Some(Timer::from_seconds(0.26, TimerMode::Once));
             } else {
                 commands.entity(entity).despawn();
+                if let Some(journal) = &mut quest_journal {
+                    journal.on_wolf_defeated();
+                }
             }
         }
     }
@@ -116,25 +122,27 @@ pub(crate) fn attack(
     let half_arc = stats.swing_arc * 0.5;
     let swing_start = Vec2::from_angle(facing_angle - half_arc);
     let position = origin + swing_start * 22.0;
-    let sprite = match (active_sword, assets.as_deref()) {
-        (Some(SwordVariant::Frostbrand), Some(assets)) => {
-            let mut sprite = Sprite::from_image(assets.frostbrand.clone());
-            sprite.custom_size = Some(Vec2::splat(stats.sprite_size));
-            sprite
+    let sprite = match (active_weapon, assets.as_deref()) {
+        (Some(HandItem::Frostbrand), Some(assets)) => {
+            let mut s = Sprite::from_image(assets.frostbrand.clone());
+            s.custom_size = Some(Vec2::splat(stats.sprite_size));
+            s
         }
-        (Some(SwordVariant::EmberClaymore), Some(assets)) => {
-            let mut sprite = Sprite::from_image(assets.ember_claymore.clone());
-            sprite.custom_size = Some(Vec2::splat(stats.sprite_size));
-            sprite
+        (Some(HandItem::VikingBeardedAxe), Some(assets)) => {
+            let mut s = Sprite::from_image(assets.viking_bearded_axe.clone());
+            s.custom_size = Some(Vec2::splat(stats.sprite_size));
+            s
+        }
+        (Some(HandItem::EmberClaymore), Some(assets)) => {
+            let mut s = Sprite::from_image(assets.ember_claymore.clone());
+            s.custom_size = Some(Vec2::splat(stats.sprite_size));
+            s
         }
         (None, _) => Sprite::from_color(
             Color::srgba(0.84, 0.94, 1.0, 0.72),
             Vec2::new(stats.sprite_size, 10.0),
         ),
-        (_, None) => Sprite::from_color(
-            stats.spark_color,
-            Vec2::new(stats.sprite_size, 8.0),
-        ),
+        _ => Sprite::from_color(stats.spark_color, Vec2::new(stats.sprite_size, 8.0)),
     };
     commands.spawn((
         sprite,
@@ -270,8 +278,8 @@ mod tests {
         player.direction = Direction::Right;
         let mut inv = Inventory::starter(&GameLevel::Test);
         inv.loot_items(&[
-            ItemId::Weapon(SwordVariant::Frostbrand),
-            ItemId::Weapon(SwordVariant::EmberClaymore),
+            ItemId::Hand(HandItem::Frostbrand),
+            ItemId::Hand(HandItem::EmberClaymore),
         ]);
         let player_entity = app
             .world_mut()
@@ -287,7 +295,6 @@ mod tests {
             .spawn((Attackable, Transform::from_xyz(35.0, 90.0, 0.0)))
             .id();
 
-        // Frostbrand misses both far (115) and wide angle targets
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::Space);
@@ -295,7 +302,6 @@ mod tests {
         assert!(app.world().get_entity(far_target).is_ok());
         assert!(app.world().get_entity(wide_target).is_ok());
 
-        // Swap to EmberClaymore -> defeats both!
         app.world_mut()
             .get_mut::<Inventory>(player_entity)
             .unwrap()
@@ -334,13 +340,12 @@ mod tests {
         app.update();
 
         assert!(app.world().get_entity(dummy).is_ok());
-        assert!(
-            app.world()
-                .get::<TrainingDummy>(dummy)
-                .unwrap()
-                .hit_flash
-                .is_some()
-        );
+        assert!(app
+            .world()
+            .get::<TrainingDummy>(dummy)
+            .unwrap()
+            .hit_flash
+            .is_some());
         let world = app.world_mut();
         let mut sparks = world.query::<&HitSpark>();
         assert_eq!(sparks.iter(world).count(), 9);

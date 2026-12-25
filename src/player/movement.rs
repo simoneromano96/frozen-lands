@@ -1,47 +1,72 @@
 use super::{Direction, Player, PlayerStatus};
+use crate::{quest::ActiveDialog, world::LevelWalkability};
 use bevy::prelude::*;
 
 const BASE_MOVEMENT_SPEED: f32 = 8.0;
 const RUN_MULTIPLIER: f32 = 2.0;
 
-/// Basic WASD + Sprint player movement
+/// Basic WASD + Sprint player movement with soft axis-separated tile walkability collision
 pub fn move_player(
     keyboard_input: Res<ButtonInput<KeyCode>>,
+    dialog: Option<Res<ActiveDialog>>,
+    walkability: Option<Res<LevelWalkability>>,
     mut players: Query<(&mut Player, &mut Transform)>,
 ) {
-    if let Ok((mut player, mut transform)) = players.single_mut() {
-        let moving = keyboard_input.any_pressed([
-            KeyCode::KeyW,
-            KeyCode::KeyA,
-            KeyCode::KeyS,
-            KeyCode::KeyD,
-        ]);
-        let sprinting = moving && keyboard_input.pressed(KeyCode::ShiftLeft);
-        let speed_multiplier = if sprinting { RUN_MULTIPLIER } else { 1.0 };
+    let Ok((mut player, mut transform)) = players.single_mut() else {
+        return;
+    };
 
-        player.status = if sprinting {
-            PlayerStatus::Running
-        } else if moving {
-            PlayerStatus::Walking
-        } else {
-            PlayerStatus::Idle
-        };
+    if dialog.is_some() {
+        player.status = PlayerStatus::Idle;
+        return;
+    }
 
-        if keyboard_input.pressed(KeyCode::KeyW) {
-            transform.translation.y += BASE_MOVEMENT_SPEED * speed_multiplier;
-            player.direction = Direction::Up;
+    let mut delta = Vec2::ZERO;
+    if keyboard_input.pressed(KeyCode::KeyW) {
+        delta.y += 1.0;
+        player.direction = Direction::Up;
+    }
+    if keyboard_input.pressed(KeyCode::KeyA) {
+        delta.x -= 1.0;
+        player.direction = Direction::Left;
+    }
+    if keyboard_input.pressed(KeyCode::KeyS) {
+        delta.y -= 1.0;
+        player.direction = Direction::Down;
+    }
+    if keyboard_input.pressed(KeyCode::KeyD) {
+        delta.x += 1.0;
+        player.direction = Direction::Right;
+    }
+
+    let moving = delta != Vec2::ZERO;
+    let sprinting = moving && keyboard_input.pressed(KeyCode::ShiftLeft);
+    let speed = BASE_MOVEMENT_SPEED * if sprinting { RUN_MULTIPLIER } else { 1.0 };
+
+    player.status = if sprinting {
+        PlayerStatus::Running
+    } else if moving {
+        PlayerStatus::Walking
+    } else {
+        PlayerStatus::Idle
+    };
+
+    if !moving {
+        return;
+    }
+
+    let step = delta * speed;
+    if let Some(map) = walkability {
+        let next_x = Vec2::new(transform.translation.x + step.x, transform.translation.y);
+        if map.is_footprint_walkable(next_x) {
+            transform.translation.x = next_x.x;
         }
-        if keyboard_input.pressed(KeyCode::KeyA) {
-            transform.translation.x -= BASE_MOVEMENT_SPEED * speed_multiplier;
-            player.direction = Direction::Left;
+        let next_y = Vec2::new(transform.translation.x, transform.translation.y + step.y);
+        if map.is_footprint_walkable(next_y) {
+            transform.translation.y = next_y.y;
         }
-        if keyboard_input.pressed(KeyCode::KeyS) {
-            transform.translation.y -= BASE_MOVEMENT_SPEED * speed_multiplier;
-            player.direction = Direction::Down;
-        }
-        if keyboard_input.pressed(KeyCode::KeyD) {
-            transform.translation.x += BASE_MOVEMENT_SPEED * speed_multiplier;
-            player.direction = Direction::Right;
-        }
+    } else {
+        transform.translation.x += step.x;
+        transform.translation.y += step.y;
     }
 }

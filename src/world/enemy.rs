@@ -3,12 +3,15 @@ use bevy::prelude::*;
 use crate::{
     inventory::Inventory,
     player::{spawn_hit_effect, Attackable, Health, Player},
+    quest::ActiveDialog,
 };
+
+use super::LevelScoped;
 
 const ENEMY_SPEED: f32 = 95.0;
 pub(super) const ATTACK_RANGE: f32 = 56.0;
 const ATTACK_DAMAGE: f64 = 10.0;
-pub(super) const WOLF_TEXTURE_PATH: &str = "tiles/frostland_farmland_64x64.png";
+pub(super) const WOLF_TEXTURE_PATH: &str = "enemies/frost_wolf.png";
 
 #[derive(Component)]
 pub(super) struct Enemy {
@@ -27,11 +30,11 @@ impl Default for Enemy {
 
 pub(super) fn wolf_layout(layouts: &mut Assets<TextureAtlasLayout>) -> Handle<TextureAtlasLayout> {
     layouts.add(TextureAtlasLayout::from_grid(
-        UVec2::splat(128),
+        UVec2::splat(64),
         3,
         4,
         None,
-        Some(UVec2::new(1280, 1472)),
+        None,
     ))
 }
 
@@ -44,18 +47,23 @@ pub(super) fn spawn_wolf(
 ) {
     commands.spawn((
         Sprite::from_atlas_image(texture, TextureAtlas { layout, index: 1 }),
-        Transform::from_xyz(x, y, 1.9).with_scale(Vec3::splat(0.65)),
+        Transform::from_xyz(x, y, 1.9),
         Enemy::default(),
         Attackable,
+        LevelScoped,
     ));
 }
 
 pub(super) fn update_enemies(
     mut commands: Commands,
     time: Res<Time>,
+    dialog: Option<Res<ActiveDialog>>,
     mut player: Query<(&mut Player, &Transform, Option<&Inventory>), Without<Enemy>>,
     mut enemies: Query<(&mut Enemy, &mut Transform, &mut Sprite), Without<Player>>,
 ) {
+    if dialog.is_some() {
+        return;
+    }
     let Ok((mut player, player_transform, inventory)) = player.single_mut() else {
         return;
     };

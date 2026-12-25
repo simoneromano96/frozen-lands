@@ -1,25 +1,64 @@
+use std::{collections::HashSet, io};
+
 use bevy::{
     asset::{io::Reader, AssetLoader, LoadContext},
     prelude::*,
     reflect::TypePath,
 };
 use serde::Deserialize;
-use std::{collections::BTreeMap, io};
+use std::collections::BTreeMap;
+
+use crate::quest::{NpcAppearance, QuestDefinition};
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct LevelConnection {
+    pub id: String,
+    pub label: String,
+    pub x: u32,
+    pub y: u32,
+    pub target_level: String,
+    pub target_spawn: [u32; 2],
+    #[serde(default)]
+    pub auto_enter: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct NpcDefinition {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    pub appearance: NpcAppearance,
+    pub x: u32,
+    pub y: u32,
+    #[serde(default)]
+    pub greeting: Vec<String>,
+    #[serde(default)]
+    pub heals_player: bool,
+}
 
 #[derive(Asset, Clone, TypePath, Debug, Deserialize)]
-pub(super) struct LevelDefinition {
+pub(crate) struct LevelDefinition {
     pub title: String,
     pub introduction: String,
     #[serde(default)]
     pub metadata: BTreeMap<String, String>,
+    #[serde(default)]
+    pub tilesets: Vec<String>,
     pub size: [u32; 2],
     pub tile_size: [u32; 2],
     pub layers: Vec<TileLayer>,
+    #[serde(default)]
     pub entities: Vec<LevelEntity>,
+    #[serde(default)]
+    pub connections: Vec<LevelConnection>,
+    #[serde(default)]
+    pub npcs: Vec<NpcDefinition>,
+    #[serde(default)]
+    pub quests: Vec<QuestDefinition>,
 }
 
 impl LevelDefinition {
-    fn validate(&self) -> Result<(), io::Error> {
+    pub(crate) fn validate(&self) -> Result<(), io::Error> {
         let (width, height) = (self.size[0], self.size[1]);
         if width == 0 || height == 0 || width > 128 || height > 128 {
             return Err(io::Error::new(
@@ -44,16 +83,24 @@ impl LevelDefinition {
             ));
         }
 
-        let mut names = std::collections::HashSet::new();
+        let mut names = HashSet::new();
         for layer in &self.layers {
+            let has_source = layer
+                .tileset
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+                || layer
+                    .texture
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty());
             if layer.name.trim().is_empty()
-                || layer.texture.trim().is_empty()
+                || !has_source
                 || !layer.depth.is_finite()
                 || !names.insert(&layer.name)
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "tile layers need unique names, a texture path, and a finite depth",
+                    "tile layers need unique names, a tileset or texture path, and a finite depth",
                 ));
             }
             if layer.tiles.len() > (width * height) as usize {
@@ -67,24 +114,23 @@ impl LevelDefinition {
                     || fill.height == 0
                     || fill.x.saturating_add(fill.width) > width
                     || fill.y.saturating_add(fill.height) > height
+                    || (fill.index.is_none() && fill.tile.is_none())
             }) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
-                        "tile fill in '{}' is empty or outside the level bounds",
+                        "tile fill in '{}' is empty, missing tile/index, or outside level bounds",
                         layer.name
                     ),
                 ));
             }
-            if layer
-                .tiles
-                .iter()
-                .any(|tile| tile.x >= width || tile.y >= height)
-            {
+            if layer.tiles.iter().any(|tile| {
+                tile.x >= width || tile.y >= height || (tile.index.is_none() && tile.tile.is_none())
+            }) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
-                        "tile placement in '{}' is outside the level bounds",
+                        "tile placement in '{}' is missing tile/index or outside level bounds",
                         layer.name
                     ),
                 ));
@@ -113,11 +159,50 @@ impl LevelDefinition {
             ));
         }
 
+        let mut conn_ids = HashSet::new();
+        for conn in &self.connections {
+            if conn.id.trim().is_empty()
+                || conn.target_level.trim().is_empty()
+                || conn.x >= width
+                || conn.y >= height
+                || !conn_ids.insert(&conn.id)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("invalid level connection '{}'", conn.id),
+                ));
+            }
+        }
+
+        let mut npc_ids = HashSet::new();
+        for npc in &self.npcs {
+            if npc.id.trim().is_empty()
+                || npc.x >= width
+                || npc.y >= height
+                || !npc_ids.insert(&npc.id)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("invalid NPC definition '{}'", npc.id),
+                ));
+            }
+        }
+
+        let mut quest_ids = HashSet::new();
+        for q in &self.quests {
+            if q.id.trim().is_empty() || q.title.trim().is_empty() || !quest_ids.insert(&q.id) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("invalid quest definition '{}'", q.id),
+                ));
+            }
+        }
+
         Ok(())
     }
 }
 
-pub(super) fn parse_level(bytes: &[u8]) -> Result<LevelDefinition, io::Error> {
+pub(crate) fn parse_level(bytes: &[u8]) -> Result<LevelDefinition, io::Error> {
     let definition = ron::de::from_bytes::<LevelDefinition>(bytes)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     definition.validate()?;
@@ -125,11 +210,17 @@ pub(super) fn parse_level(bytes: &[u8]) -> Result<LevelDefinition, io::Error> {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub(super) struct TileLayer {
+pub(crate) struct TileLayer {
     pub name: String,
-    pub texture: String,
+    #[serde(default)]
+    pub tileset: Option<String>,
+    #[serde(default)]
+    pub texture: Option<String>,
     pub depth: f32,
+    #[serde(default)]
     pub fill: Option<u32>,
+    #[serde(default)]
+    pub fill_tile: Option<String>,
     #[serde(default)]
     pub fills: Vec<TileFill>,
     #[serde(default)]
@@ -137,35 +228,43 @@ pub(super) struct TileLayer {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub(super) struct TileFill {
+pub(crate) struct TileFill {
     pub x: u32,
     pub y: u32,
     pub width: u32,
     pub height: u32,
-    pub index: u32,
+    #[serde(default)]
+    pub index: Option<u32>,
+    #[serde(default)]
+    pub tile: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub(super) struct TilePlacement {
+pub(crate) struct TilePlacement {
     pub x: u32,
     pub y: u32,
-    pub index: u32,
+    #[serde(default)]
+    pub index: Option<u32>,
+    #[serde(default)]
+    pub tile: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub(super) struct LevelEntity {
+pub(crate) struct LevelEntity {
     pub kind: EntityKind,
     pub x: u32,
     pub y: u32,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
-pub(super) enum EntityKind {
+pub(crate) enum EntityKind {
     PlayerSpawn,
     Wolf,
     CampsiteChest,
     WeaponsChest,
     ClothingChest,
+    HallArmoryChest,
+    HallWardrobeChest,
     WeaponRack,
     OutfitStand,
     TrainingDummy,
@@ -177,7 +276,7 @@ pub(super) enum EntityKind {
 }
 
 #[derive(Default, TypePath)]
-pub(super) struct LevelDefinitionLoader;
+pub(crate) struct LevelDefinitionLoader;
 
 impl AssetLoader for LevelDefinitionLoader {
     type Asset = LevelDefinition;
@@ -205,44 +304,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_and_validates_the_external_intro_level() {
-        let definition = parse_level(include_bytes!("../../assets/levels/intro.ron")).unwrap();
-        assert_eq!(definition.title, "The Frozen Crossing");
-        assert_eq!(definition.size, [36, 26]);
-        assert_eq!(definition.layers.len(), 5);
-        assert_eq!(definition.entities.len(), 14);
-        assert!(definition
-            .entities
-            .iter()
-            .any(|entity| matches!(entity.kind, EntityKind::CampsiteChest)));
-        assert_eq!(definition.metadata["region"], "Frostland");
-    }
-
-    #[test]
     fn rejects_invalid_level_dimensions_and_missing_player_spawn() {
-        let ron = include_str!("../../assets/levels/intro.ron")
-            .replace("size: (36, 26)", "size: (0, 26)");
+        let ron = r#"(
+            title: "Bad",
+            introduction: "",
+            size: (0, 10),
+            tile_size: (64, 64),
+            layers: [(name: "g", texture: Some("tiles/frostland_exterior.png"), depth: 0.0, tiles: [])],
+            entities: [(kind: PlayerSpawn, x: 0, y: 0)],
+        )"#;
         assert!(parse_level(ron.as_bytes()).is_err());
 
-        let ron = include_str!("../../assets/levels/intro.ron")
-            .replace("(kind: PlayerSpawn, x: 18, y: 12),", "");
+        let ron = r#"(
+            title: "No Spawn",
+            introduction: "",
+            size: (4, 4),
+            tile_size: (64, 64),
+            layers: [(name: "g", texture: Some("tiles/frostland_exterior.png"), depth: 0.0, tiles: [])],
+            entities: [],
+        )"#;
         assert!(parse_level(ron.as_bytes()).is_err());
     }
 
     #[test]
-    fn rejects_tile_positions_outside_the_level() {
-        let ron = include_str!("../../assets/levels/intro.ron")
-            .replace("(x: 0, y: 0, index: 0)", "(x: 36, y: 0, index: 0)");
+    fn rejects_out_of_bounds_tiles_and_connections() {
+        let ron = r#"(
+            title: "OOB",
+            introduction: "",
+            size: (4, 4),
+            tile_size: (64, 64),
+            layers: [(name: "g", texture: Some("tiles/frostland_exterior.png"), depth: 0.0, tiles: [(x: 9, y: 0, index: Some(0))])],
+            entities: [(kind: PlayerSpawn, x: 0, y: 0)],
+        )"#;
         assert!(parse_level(ron.as_bytes()).is_err());
 
-        let mut definition = parse_level(include_bytes!("../../assets/levels/intro.ron")).unwrap();
-        definition.layers[0].fills.push(TileFill {
-            x: 35,
-            y: 0,
-            width: 2,
-            height: 1,
-            index: 12,
-        });
-        assert!(definition.validate().is_err());
+        let ron = r#"(
+            title: "OOB Conn",
+            introduction: "",
+            size: (4, 4),
+            tile_size: (64, 64),
+            layers: [(name: "g", texture: Some("tiles/frostland_exterior.png"), depth: 0.0, tiles: [])],
+            entities: [(kind: PlayerSpawn, x: 0, y: 0)],
+            connections: [(id: "c", label: "Exit", x: 10, y: 0, target_level: "levels/intro.ron", target_spawn: (0, 0))],
+        )"#;
+        assert!(parse_level(ron.as_bytes()).is_err());
     }
 }
