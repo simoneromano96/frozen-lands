@@ -44,9 +44,21 @@ metadata:
   - `head_scarf` and `head_hood` occupy the Helmet slot. `head_helm` keeps the nasal guard on front/side rows and hides it on `Up/UpLeft/UpRight`. `head_hood` hides hair, adds shoulder pelt on back rows, and covers stray base hair with a fur cap.
   - Inventory paper-doll preview uses frame index 0 of each sheet.
 - **Props** (`assets/props/`): 512×512 per frame; two-frame sheets are 1024×512 side by side (frame 0 left, frame 1 right).
+- **Character proportions**: player frame renders at 216×216 world units (~183 visible height, `PLAYER_FOOT_OFFSET = 96`, `PLAYER_ART_SCALE = 3.0` relative to the original 72px frame); NPC frames render at 160×160 (~153 visible height, foot offset 72, quest marker 48px font at y≈98). Clothing layers share `PLAYER_SPRITE_SIZE`; hand weapons, swing/parry/projectile/hit FX, and bow charge bar scale via `PLAYER_ART_SCALE`; keep Y-sort foot offsets and player-relative effect offsets in sync when resizing.
 - **Art generation pipeline (not committed; lived in `/tmp/opencode/pipeline`)**: generated per-direction loco/action grids with an image model, sliced and normalized with Python/PIL + numpy/scipy, then built clothing layers by editing 6×3 base contact sheets and extracting garment pixels against the base frames with semantic zone masks. `github-copilot/gpt-image-2.5-flare` was primary; after its monthly quota ran out, `openrouter/openai/gpt-image-2.6-flare` was the working fallback (`opencode/*` image models fail with invalid credential; `openrouter/google/gemini-nano-banana-3` works but rejects 2:1 aspect). `art_references/` is git-ignored.
 
 ## 3. Decision & Change Log (newest first — add new entries directly below this line)
+
+### 2026-12-25 — Character proportions: painted-scene scale and larger Cassian
+
+- **Task**: Player and NPCs looked tiny against the 1536×1152 / 1920×1440 painted scene backgrounds; after the initial scale-up, Cassian still read smaller than NPCs (especially hooded Scout Freya) in-game, so the hero needed to be larger.
+- **Decisions**
+  - Replaced the original 72×72 world sprite frames with painted-scene-appropriate sizes: player frame 180→**216** world units (visible body ≈183 units, 3× the original 72px art scale) and NPC frames 72→**160** world units (visible body ≈153 units, matching the 512px portraits' ~95% body fill). Cassian now reads clearly as the larger hero without dwarfing furniture or doorways.
+  - Derived dependent visuals from shared constants: clothing layers use `PLAYER_SPRITE_SIZE`; hand offsets, weapon sprite sizes, swing/parry arcs, projectiles, hit sparks, and bow charge bar use `PLAYER_ART_SCALE`; player/NPC `YSorted.foot_offset` updated to 96/72; player-origin combat FX z uses `PLAYER_FOOT_OFFSET`; NPC overhead quest marker moved to y≈98 with 48px font.
+  - Left enemy wolves and props at their existing sizes to keep this change scoped to the requested player/NPC proportions.
+- **Files changed**: `src/player/mod.rs`; `src/player/attack.rs`; `src/world/mod.rs`; `AGENTS.md`.
+- **Verification**: `cargo test` → 44 passed, 0 failed; `cargo clippy --all-targets -- -D warnings` clean; `cargo fmt` applied; Python composites over both painted backgrounds visually checked at 180/200/216/234 player sizes and 216 chosen.
+- **Caveats / follow-ups**: Wolves (`68px` frame, foot offset 28) and other combat ranges/interaction radii were not rescaled; revisit if enemies look undersized next to the new character scale. Unrelated working-tree changes (`assets/player/clothing/head_hood.png`, bridge foreground PNGs, external `AGENTS.md` update) were left untouched.
 
 ### 2026-12-25 — Layered painted scenes: bridge railing occlusion + Y-sorted combat FX
 
