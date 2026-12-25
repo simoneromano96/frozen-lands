@@ -21,6 +21,7 @@ native dependencies listed in its [Linux setup guide](https://github.com/bevyeng
 - **Q**: Quick-swap between owned sword variants
 - **1–9**: Toggle equip on inventory items directly
 - **Up / Down + Enter** (or **mouse click**): Navigate and equip/unequip items inside the inventory
+- **Drag and drop**: Drag owned gear onto its matching equipment slot. Drag equipped gear back to the bag to unequip it; dropping another item onto an occupied slot replaces it. Use the mouse wheel to scroll either panel.
 - **Escape**: Quit
 
 ## Features
@@ -28,7 +29,7 @@ native dependencies listed in its [Linux setup guide](https://github.com/bevyeng
 - **Dual Sword Variants**:
   - **Frostbrand Longsword**: Fast crystalline blade with crisp reach (`96` range, `25` damage).
   - **Hearthfire Claymore**: Heavy rune-forged greatsword with wide cleave arc (`128` range, `50` damage).
-- **5-Layer Clothing System**: Pixel-locked hero spritesheets (`18x4` frames with Idle, Walk, Run, Attack, Interact, and Hurt animations in 4 directions) supporting independent `Trousers`, `Boots`, `Inner Tunic`, `Outer Coat` (parted front reveals the tunic underneath), and `Headgear` layers that contribute Armor and Warmth.
+- **6-Layer Clothing System**: Pixel-locked hero spritesheets (`18x4` frames with Idle, Walk, Run, Attack, Interact, and Hurt animations in 4 directions) supporting independent trousers, boots, base tunic, middle chainmail, outer coat, and headgear layers that contribute Armor and Warmth. Chainmail can be worn over a tunic and beneath a coat.
 - **World & Test Arena Props**: Animated stone braziers, weapon racks, outfit stands, supply crates, barrels, glacial ice crystals, and a combat training dummy.
 
 Run a RON level by asset path, or use the hard-coded enemy & equipment test arena:

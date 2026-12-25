@@ -454,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn setup_spawns_five_clothing_layers_in_ascending_z_order_and_syncs() {
+    fn setup_spawns_six_clothing_layers_in_ascending_z_order_and_syncs() {
         use bevy::asset::{AssetApp, AssetPlugin};
 
         let mut app = App::new();
@@ -475,27 +475,31 @@ mod tests {
             })
             .collect();
         layers.sort_by_key(|(slot, _, _, _)| *slot);
-        assert_eq!(layers.len(), 5);
+        assert_eq!(layers.len(), 6);
         for pair in layers.windows(2) {
             assert!(pair[0].1 < pair[1].1);
         }
-        // Test level starts with Trousers, Boots, Tunic visible; Coat & Headgear hidden
+        // Test level starts with trousers, boots and tunic, but no mail, coat or headgear.
         let vis_for = |target: ClothingSlot| {
             layers.iter().find(|(s, _, _, _)| *s == target).unwrap().2
         };
         assert_eq!(vis_for(ClothingSlot::Trousers), Visibility::Inherited);
         assert_eq!(vis_for(ClothingSlot::Boots), Visibility::Inherited);
         assert_eq!(vis_for(ClothingSlot::Tunic), Visibility::Inherited);
+        assert_eq!(vis_for(ClothingSlot::Mail), Visibility::Hidden);
         assert_eq!(vis_for(ClothingSlot::Coat), Visibility::Hidden);
         assert_eq!(vis_for(ClothingSlot::Headgear), Visibility::Hidden);
 
-        // Equip a coat, set player running left, and verify layers mirror visibility & frame
+        // Equip mail and a coat, then verify layer visibility and animation frames.
         {
             let mut pq = world.query::<(&mut Player, &mut Inventory)>();
             let (mut player, mut inv) = pq.single_mut(world).unwrap();
             player.direction = Direction::Left;
             player.status = PlayerStatus::Running;
-            inv.loot_items(&[crate::inventory::ItemId::Clothing(ClothingItem::CrimsonBearcloak)]);
+            inv.loot_items(&[
+                crate::inventory::ItemId::Clothing(ClothingItem::CrimsonBearcloak),
+                crate::inventory::ItemId::Clothing(ClothingItem::ChainmailHauberk),
+            ]);
         }
         app.update();
 
@@ -513,7 +517,10 @@ mod tests {
         let mut layer_q = world.query::<(&ClothingLayerSprite, &Visibility, &Sprite)>();
         for (layer, vis, sprite) in layer_q.iter(world) {
             assert_eq!(sprite.texture_atlas.as_ref().unwrap().index, expected_index);
-            if layer.0 == ClothingSlot::Coat {
+            if matches!(
+                layer.0,
+                ClothingSlot::Coat | ClothingSlot::Mail | ClothingSlot::Tunic
+            ) {
                 assert_eq!(*vis, Visibility::Inherited);
             }
         }

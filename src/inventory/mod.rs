@@ -102,16 +102,18 @@ pub enum ClothingSlot {
     Trousers,
     Boots,
     Tunic,
+    Mail,
     Coat,
     Headgear,
 }
 
 impl ClothingSlot {
     /// Anatomical rendering order from inner/lower garments to outer/upper layers.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Trousers,
         Self::Boots,
         Self::Tunic,
+        Self::Mail,
         Self::Coat,
         Self::Headgear,
     ];
@@ -121,8 +123,9 @@ impl ClothingSlot {
             Self::Trousers => 0.01,
             Self::Boots => 0.02,
             Self::Tunic => 0.03,
-            Self::Coat => 0.04,
-            Self::Headgear => 0.05,
+            Self::Mail => 0.04,
+            Self::Coat => 0.05,
+            Self::Headgear => 0.06,
         }
     }
 
@@ -130,8 +133,9 @@ impl ClothingSlot {
         match self {
             Self::Trousers => "Trousers",
             Self::Boots => "Boots",
-            Self::Tunic => "Inner Tunic",
-            Self::Coat => "Outer Coat",
+            Self::Tunic => "Base Layer",
+            Self::Mail => "Middle Layer",
+            Self::Coat => "Outer Layer",
             Self::Headgear => "Headgear",
         }
     }
@@ -169,7 +173,8 @@ impl ClothingItem {
         match self {
             Self::WoolenTrousers | Self::RangerGreaves => ClothingSlot::Trousers,
             Self::FurBoots | Self::IronshodBoots => ClothingSlot::Boots,
-            Self::LinenTunic | Self::ChainmailHauberk => ClothingSlot::Tunic,
+            Self::LinenTunic => ClothingSlot::Tunic,
+            Self::ChainmailHauberk => ClothingSlot::Mail,
             Self::FrostfurParka | Self::CrimsonBearcloak => ClothingSlot::Coat,
             Self::FrostScarf | Self::WolfpeltHood => ClothingSlot::Headgear,
         }
@@ -272,7 +277,39 @@ pub enum ItemId {
     Clothing(ClothingItem),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EquipmentSlot {
+    Weapon,
+    Clothing(ClothingSlot),
+}
+
+impl EquipmentSlot {
+    pub const ALL: [Self; 7] = [
+        Self::Clothing(ClothingSlot::Headgear),
+        Self::Clothing(ClothingSlot::Tunic),
+        Self::Clothing(ClothingSlot::Mail),
+        Self::Clothing(ClothingSlot::Coat),
+        Self::Clothing(ClothingSlot::Trousers),
+        Self::Clothing(ClothingSlot::Boots),
+        Self::Weapon,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Weapon => "Weapon",
+            Self::Clothing(slot) => slot.label(),
+        }
+    }
+}
+
 impl ItemId {
+    pub const fn slot(self) -> EquipmentSlot {
+        match self {
+            Self::Weapon(_) => EquipmentSlot::Weapon,
+            Self::Clothing(item) => EquipmentSlot::Clothing(item.slot()),
+        }
+    }
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::Weapon(sword) => sword.name(),
@@ -295,10 +332,7 @@ impl ItemId {
     }
 
     pub const fn slot_label(self) -> &'static str {
-        match self {
-            Self::Weapon(_) => "Weapon",
-            Self::Clothing(item) => item.slot().label(),
-        }
+        self.slot().label()
     }
 }
 
@@ -307,6 +341,7 @@ pub struct EquippedClothing {
     pub trousers: Option<ClothingItem>,
     pub boots: Option<ClothingItem>,
     pub tunic: Option<ClothingItem>,
+    pub mail: Option<ClothingItem>,
     pub coat: Option<ClothingItem>,
     pub headgear: Option<ClothingItem>,
 }
@@ -317,6 +352,7 @@ impl EquippedClothing {
             ClothingSlot::Trousers => self.trousers,
             ClothingSlot::Boots => self.boots,
             ClothingSlot::Tunic => self.tunic,
+            ClothingSlot::Mail => self.mail,
             ClothingSlot::Coat => self.coat,
             ClothingSlot::Headgear => self.headgear,
         }
@@ -327,6 +363,7 @@ impl EquippedClothing {
             ClothingSlot::Trousers => self.trousers = item,
             ClothingSlot::Boots => self.boots = item,
             ClothingSlot::Tunic => self.tunic = item,
+            ClothingSlot::Mail => self.mail = item,
             ClothingSlot::Coat => self.coat = item,
             ClothingSlot::Headgear => self.headgear = item,
         }
@@ -353,6 +390,39 @@ impl Default for Inventory {
 }
 
 impl Inventory {
+    pub fn equipped_in(&self, slot: EquipmentSlot) -> Option<ItemId> {
+        match slot {
+            EquipmentSlot::Weapon => self.equipped_weapon.map(ItemId::Weapon),
+            EquipmentSlot::Clothing(slot) => {
+                self.equipped_clothing.get(slot).map(ItemId::Clothing)
+            }
+        }
+    }
+
+    pub fn equip_in(&mut self, item: ItemId, slot: EquipmentSlot) -> bool {
+        if item.slot() != slot || !self.items.contains(&item) {
+            return false;
+        }
+        match item {
+            ItemId::Weapon(weapon) => self.equipped_weapon = Some(weapon),
+            ItemId::Clothing(clothing) => {
+                self.equipped_clothing.set(clothing.slot(), Some(clothing));
+            }
+        }
+        true
+    }
+
+    pub fn unequip_from(&mut self, slot: EquipmentSlot, item: ItemId) -> bool {
+        if self.equipped_in(slot) != Some(item) {
+            return false;
+        }
+        match slot {
+            EquipmentSlot::Weapon => self.equipped_weapon = None,
+            EquipmentSlot::Clothing(slot) => self.equipped_clothing.set(slot, None),
+        }
+        true
+    }
+
     pub fn starter(level: &GameLevel) -> Self {
         match level {
             GameLevel::Ron(_) => {
@@ -505,6 +575,7 @@ pub struct Chest {
 pub struct InventoryUiState {
     pub open: bool,
     pub selected_index: usize,
+    dragging: Option<Entity>,
     pub notification: Option<String>,
     pub notification_timer: Timer,
 }
@@ -514,6 +585,7 @@ impl Default for InventoryUiState {
         Self {
             open: false,
             selected_index: 0,
+            dragging: None,
             notification: None,
             notification_timer: Timer::from_seconds(NOTIFICATION_SECONDS, TimerMode::Once),
         }
@@ -610,6 +682,9 @@ pub(crate) fn inventory_input(
 ) {
     if keyboard.just_pressed(KeyCode::KeyI) || keyboard.just_pressed(KeyCode::Tab) {
         ui_state.open = !ui_state.open;
+        if !ui_state.open {
+            ui_state.dragging = None;
+        }
     }
 
     let Ok(mut inventory) = players.single_mut() else {
@@ -708,6 +783,7 @@ mod tests {
         let mut inv = Inventory::starter(&GameLevel::Test);
         assert_eq!(inv.equipped_weapon, None);
         assert_eq!(inv.equipped_clothing.tunic, Some(ClothingItem::LinenTunic));
+        assert_eq!(inv.equipped_clothing.mail, None);
         assert_eq!(inv.equipped_clothing.coat, None);
         assert_eq!(inv.equipped_clothing.headgear, None);
 
@@ -723,6 +799,10 @@ mod tests {
         assert_eq!(added.len(), 6);
         assert_eq!(inv.equipped_weapon, Some(SwordVariant::Frostbrand));
         assert_eq!(inv.equipped_clothing.tunic, Some(ClothingItem::LinenTunic));
+        assert_eq!(
+            inv.equipped_clothing.mail,
+            Some(ClothingItem::ChainmailHauberk)
+        );
         assert_eq!(inv.equipped_clothing.coat, Some(ClothingItem::FrostfurParka));
         assert_eq!(inv.equipped_clothing.headgear, Some(ClothingItem::FrostScarf));
     }
@@ -749,6 +829,25 @@ mod tests {
     }
 
     #[test]
+    fn slot_operations_reject_unowned_or_incompatible_items_and_preserve_gear() {
+        let mut inv = Inventory::starter(&GameLevel::Test);
+        let tunic = ItemId::Clothing(ClothingItem::LinenTunic);
+        let coat = ItemId::Clothing(ClothingItem::FrostfurParka);
+        let tunic_slot = EquipmentSlot::Clothing(ClothingSlot::Tunic);
+        let coat_slot = EquipmentSlot::Clothing(ClothingSlot::Coat);
+
+        assert!(!inv.equip_in(coat, coat_slot));
+        inv.add_item(coat);
+        assert!(!inv.equip_in(coat, tunic_slot));
+        assert_eq!(inv.equipped_in(tunic_slot), Some(tunic));
+        assert!(!inv.unequip_from(tunic_slot, coat));
+        assert!(inv.equip_in(coat, coat_slot));
+        assert!(inv.unequip_from(coat_slot, coat));
+        assert!(inv.items.contains(&coat));
+        assert_eq!(inv.equipped_in(tunic_slot), Some(tunic));
+    }
+
+    #[test]
     fn cycle_weapon_switches_between_owned_swords() {
         let mut inv = Inventory::starter(&GameLevel::Test);
         assert_eq!(inv.cycle_weapon(), None);
@@ -763,7 +862,7 @@ mod tests {
     }
 
     #[test]
-    fn armor_and_warmth_sum_across_all_five_slots() {
+    fn armor_and_warmth_sum_across_all_six_slots() {
         let mut inv = Inventory::starter(&GameLevel::Ron("levels/intro.ron".into()));
         assert_eq!(inv.total_armor(), 4.5);
         assert_eq!(inv.total_warmth(), 81);
@@ -777,11 +876,10 @@ mod tests {
         ]);
         inv.toggle_equip(ItemId::Clothing(ClothingItem::RangerGreaves));
         inv.toggle_equip(ItemId::Clothing(ClothingItem::IronshodBoots));
-        inv.toggle_equip(ItemId::Clothing(ClothingItem::ChainmailHauberk));
         inv.toggle_equip(ItemId::Clothing(ClothingItem::CrimsonBearcloak));
         inv.toggle_equip(ItemId::Clothing(ClothingItem::WolfpeltHood));
-        assert_eq!(inv.total_armor(), 10.5);
-        assert_eq!(inv.total_warmth(), 76);
+        assert_eq!(inv.total_armor(), 11.5);
+        assert_eq!(inv.total_warmth(), 90);
     }
 
     #[test]
