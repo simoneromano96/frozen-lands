@@ -149,12 +149,7 @@ pub(crate) fn cast_abilities(
     mut bar: ResMut<AbilityBar>,
     mut players: Query<(&mut Player, &Transform)>,
     mut targets: Query<
-        (
-            Entity,
-            &Transform,
-            Option<&mut TrainingDummy>,
-            Option<&mut Enemy>,
-        ),
+        (Entity, &Transform, Option<&mut TrainingDummy>, Option<&mut Enemy>),
         (With<Attackable>, Without<Player>),
     >,
 ) {
@@ -229,7 +224,7 @@ pub(crate) fn cast_abilities(
                 2.5,
                 Color::srgba(0.45, 0.90, 1.0, 1.0),
             );
-        }
+        },
         AbilityId::HearthSpark => {
             spawn_projectile(
                 &mut commands,
@@ -241,7 +236,7 @@ pub(crate) fn cast_abilities(
                 0.0,
                 Color::srgba(1.0, 0.62, 0.22, 1.0),
             );
-        }
+        },
         AbilityId::FrostNova => {
             let nova_radius = 125.0;
             spawn_hit_effect(&mut commands, origin, Color::srgba(0.56, 0.94, 1.0, 1.0));
@@ -262,14 +257,14 @@ pub(crate) fn cast_abilities(
                     );
                 }
             }
-        }
+        },
         AbilityId::ValkyrieWard => {
             player.health.heal(25.0);
             spawn_hit_effect(&mut commands, origin, Color::srgba(1.0, 0.88, 0.36, 1.0));
             if let Some(ui) = ui_state.as_mut() {
                 ui.show_notification("Valkyrie Ward restored +25 Health!");
             }
-        }
+        },
     }
 }
 
@@ -277,21 +272,19 @@ pub struct AbilityPlugin;
 
 impl Plugin for AbilityPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<AbilityBar>()
-            .add_systems(Startup, ui::setup_hotbar_ui)
-            .add_systems(
-                Update,
-                (tick_abilities_and_mana, cast_abilities, ui::update_hotbar_ui)
-                    .chain()
-                    .after(crate::player::attack),
-            );
+        app.init_resource::<AbilityBar>().add_systems(Startup, ui::setup_hotbar_ui).add_systems(
+            Update,
+            (tick_abilities_and_mana, cast_abilities, ui::update_hotbar_ui)
+                .chain()
+                .after(crate::player::attack),
+        );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::player::{PlayerProjectile, CombatState};
+    use crate::player::{CombatState, PlayerProjectile};
     use crate::GameLevel;
     use std::time::Duration;
 
@@ -302,10 +295,7 @@ mod tests {
             .init_resource::<AbilityBar>()
             .init_resource::<CursorWorldPos>()
             .init_resource::<InventoryUiState>()
-            .add_systems(
-                Update,
-                (tick_abilities_and_mana, cast_abilities).chain(),
-            );
+            .add_systems(Update, (tick_abilities_and_mana, cast_abilities).chain());
         app
     }
 
@@ -320,52 +310,28 @@ mod tests {
                 Transform::default(),
             ))
             .id();
-        app.world_mut()
-            .get_mut::<Player>(player)
-            .unwrap()
-            .health
-            .damage(50.0);
+        app.world_mut().get_mut::<Player>(player).unwrap().health.damage(50.0);
         let wolf = app
             .world_mut()
-            .spawn((
-                Attackable,
-                Enemy::default(),
-                Transform::from_xyz(80.0, 0.0, 1.9),
-            ))
+            .spawn((Attackable, Enemy::default(), Transform::from_xyz(80.0, 0.0, 1.9)))
             .id();
 
         // Key 1 -> FrostBolt projectile & deducts 15 mana
         app.world_mut().resource_mut::<CursorWorldPos>().0 = Some(Vec2::new(120.0, 0.0));
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Digit1);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit1);
         app.update();
         assert_eq!(app.world().resource::<AbilityBar>().mana, 85.0);
-        assert_eq!(
-            app.world_mut()
-                .query::<&PlayerProjectile>()
-                .iter(app.world())
-                .count(),
-            1
-        );
+        assert_eq!(app.world_mut().query::<&PlayerProjectile>().iter(app.world()).count(), 1);
 
         // Pressing 1 again on cooldown does NOT spawn another bolt or spend mana
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .reset_all();
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Digit1);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit1);
         app.update();
         assert_eq!(app.world().resource::<AbilityBar>().mana, 85.0);
 
         // Key 3 -> FrostNova damages, chills & staggers nearby wolf!
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .reset_all();
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Digit3);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit3);
         app.update();
         assert_eq!(app.world().resource::<AbilityBar>().mana, 60.0);
         let e = app.world().get::<Enemy>(wolf).unwrap();
@@ -374,12 +340,8 @@ mod tests {
         assert!(e.is_staggered());
 
         // Key 4 -> ValkyrieWard heals Cassian (+25 HP: 50 -> 75)
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .reset_all();
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Digit4);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit4);
         app.update();
         assert_eq!(app.world().resource::<AbilityBar>().mana, 30.0);
         assert_eq!(
@@ -388,39 +350,24 @@ mod tests {
         );
 
         // Empty slot 5/0 does nothing harmful and spends no mana
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .reset_all();
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Digit0);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit0);
         app.update();
         assert_eq!(app.world().resource::<AbilityBar>().mana, 30.0);
 
         // Opening inventory blocks ability casting
         app.world_mut().resource_mut::<InventoryUiState>().open = true;
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .reset_all();
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Digit2);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit2);
         app.update();
         assert_eq!(app.world().resource::<AbilityBar>().mana, 30.0);
 
         // Mana regenerates & cooldown ticks down over time
         app.world_mut().resource_mut::<InventoryUiState>().open = false;
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .reset_all();
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_secs(3));
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_secs(3));
         app.update();
         assert!(app.world().resource::<AbilityBar>().mana > 50.0);
-        assert!(app.world().resource::<AbilityBar>().slots[0]
-            .as_ref()
-            .unwrap()
-            .is_ready());
+        assert!(app.world().resource::<AbilityBar>().slots[0].as_ref().unwrap().is_ready());
     }
 }

@@ -38,8 +38,8 @@
             name: "Blacksmith Torvald",
             role: "Longhouse Smith",
             appearance: BlacksmithTorvald,
-            x: 1136.6,
-            y: 622.1,
+            x: 1202.0,
+            y: 600.0,
             greeting: [
                 "The forge burns bright today! Check the Hall Armory Chest if you want heavier steel.",
                 "And remember — two-handed blades pack a wallop, while a shield guards your flank.",
@@ -50,8 +50,8 @@
             name: "Healer Maeve",
             role: "Hearth Healer",
             appearance: HealerMaeve,
-            x: 399.4,
-            y: 633.6,
+            x: 420.0,
+            y: 580.0,
             heals_player: true,
             greeting: [
                 "Come close to the fire, Cassian. My Azurine tonic has mended your wounds.",

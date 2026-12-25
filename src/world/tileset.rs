@@ -147,20 +147,17 @@ mod tests {
 
     #[test]
     fn parses_exterior_and_interior_tileset_manifests() {
-        let ext = parse_tileset(include_bytes!(
-            "../../assets/tiles/frostland_exterior.tileset.ron"
-        ))
-        .unwrap();
+        let ext =
+            parse_tileset(include_bytes!("../../assets/tiles/frostland_exterior.tileset.ron"))
+                .unwrap();
         assert_eq!(ext.id, "frostland_exterior");
         assert_eq!(ext.index_by_name("viking_door"), Some(36));
         assert_eq!(ext.metadata_by_index(16).map(|t| t.walkable), Some(false));
         assert_eq!(ext.metadata_by_index(20).map(|t| t.walkable), Some(true));
         assert_eq!(ext.tiles.len(), 64);
 
-        let intr = parse_tileset(include_bytes!(
-            "../../assets/tiles/viking_interior.tileset.ron"
-        ))
-        .unwrap();
+        let intr = parse_tileset(include_bytes!("../../assets/tiles/viking_interior.tileset.ron"))
+            .unwrap();
         assert_eq!(intr.id, "viking_interior");
         assert_eq!(intr.index_by_name("hearth_fire"), Some(25));
         assert_eq!(intr.index_by_name("door_exit_arch"), Some(20));

@@ -8,7 +8,9 @@ use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use crate::inventory::{ClothingSlot, Inventory, ItemId, ItemRegistry};
+use crate::inventory::{
+    ClothingSlot, HandSlot, Inventory, InventoryUiState, ItemIcons, ItemId, ItemRegistry,
+};
 use crate::world::{LevelWalkability, YSorted};
 use crate::GameLevel;
 
@@ -22,8 +24,16 @@ pub(crate) use movement::move_player;
 
 pub const HERO_NAME: &str = "Cassian";
 pub const HERO_ATLAS_COLUMNS: u32 = 18;
-pub const HERO_ATLAS_ROWS: u32 = 4;
+pub const HERO_ATLAS_ROWS: u32 = 8;
 pub const HERO_FRAME_SIZE: u32 = 256;
+/// World-space size of Cassian's 256px sprite frame, giving a visible body
+/// height of roughly 189 world units so the hero reads larger than NPCs and
+/// matches the painted scene props.
+pub const PLAYER_SPRITE_SIZE: f32 = 240.0;
+/// World-space distance from Cassian's sprite center down to his feet.
+pub const PLAYER_FOOT_OFFSET: f32 = PLAYER_SPRITE_SIZE * 4.0 / 9.0;
+/// Scale for hand and combat visuals authored against the original 72px frame.
+pub(crate) const PLAYER_ART_SCALE: f32 = PLAYER_SPRITE_SIZE / 72.0;
 
 #[derive(Debug, PartialEq)]
 pub enum Health {
@@ -87,7 +97,6 @@ impl Direction {
             3 => Self::UpLeft,
             4 => Self::Left,
             5 => Self::DownLeft,
-            6 => Self::Down,
             7 => Self::DownRight,
             _ => Self::Down,
         }
@@ -110,9 +119,13 @@ impl Direction {
     const fn atlas_row(self) -> usize {
         match self {
             Self::Down => 0,
-            Self::Left | Self::DownLeft | Self::UpLeft => 1,
-            Self::Right | Self::DownRight | Self::UpRight => 2,
-            Self::Up => 3,
+            Self::DownLeft => 1,
+            Self::Left => 2,
+            Self::UpLeft => 3,
+            Self::Up => 4,
+            Self::UpRight => 5,
+            Self::Right => 6,
+            Self::DownRight => 7,
         }
     }
 }
@@ -148,12 +161,11 @@ impl HeroClip {
 
     const fn frame_duration_secs(self) -> f32 {
         match self {
-            Self::Idle => 0.22,
+            Self::Idle | Self::Hurt => 0.22,
             Self::Walk => 0.11,
             Self::Run => 0.07,
             Self::Attack => 0.08,
             Self::Interact => 0.18,
-            Self::Hurt => 0.22,
         }
     }
 }
@@ -182,24 +194,16 @@ impl Player {
     }
 
     pub fn trigger_attack_duration(&mut self, secs: f32) {
-        self.action = Some(PlayerAction::Attack(Timer::from_seconds(
-            secs.max(0.12),
-            TimerMode::Once,
-        )));
+        self.action =
+            Some(PlayerAction::Attack(Timer::from_seconds(secs.max(0.12), TimerMode::Once)));
     }
 
     pub fn trigger_interact(&mut self) {
-        self.action = Some(PlayerAction::Interact(Timer::from_seconds(
-            0.36,
-            TimerMode::Once,
-        )));
+        self.action = Some(PlayerAction::Interact(Timer::from_seconds(0.36, TimerMode::Once)));
     }
 
     pub fn trigger_hurt(&mut self) {
-        self.action = Some(PlayerAction::Hurt(Timer::from_seconds(
-            0.22,
-            TimerMode::Once,
-        )));
+        self.action = Some(PlayerAction::Hurt(Timer::from_seconds(0.22, TimerMode::Once)));
     }
 
     pub fn active_clip(&self) -> HeroClip {
@@ -222,6 +226,9 @@ pub(crate) struct AnimationTimer(Timer);
 #[derive(Component, Clone, Copy, Debug)]
 pub struct ClothingLayerSprite(pub ClothingSlot);
 
+#[derive(Component, Clone, Copy, Debug)]
+pub struct HandLayerSprite(pub HandSlot);
+
 #[derive(Resource)]
 pub struct HeroVisualAssets {
     pub base_sheet: Handle<Image>,
@@ -243,9 +250,7 @@ fn sync_equipment_assets(
     if let Some(mut visuals) = visuals {
         for id in registry.all_ids() {
             if let Some(sheet) = registry.get(id).and_then(|def| def.sheet_path()) {
-                visuals
-                    .clothing_sheets
-                    .insert(id.clone(), asset_server.load(sheet.to_string()));
+                visuals.clothing_sheets.insert(id.clone(), asset_server.load(sheet.to_string()));
             }
         }
     }
@@ -296,15 +301,15 @@ pub(crate) fn player_animations(
                 PlayerAction::Attack(t) => {
                     let done = t.tick(time.delta()).just_finished();
                     (HeroClip::Attack, done, t.fraction())
-                }
+                },
                 PlayerAction::Interact(t) => {
                     let done = t.tick(time.delta()).just_finished();
                     (HeroClip::Interact, done, t.fraction())
-                }
+                },
                 PlayerAction::Hurt(t) => {
                     let done = t.tick(time.delta()).just_finished();
                     (HeroClip::Hurt, done, t.fraction())
-                }
+                },
             };
             let (start, len) = clip.frame_range();
             let offset = ((fraction * len as f32) as usize).min(len - 1);
@@ -349,10 +354,7 @@ pub(crate) fn sync_clothing_layers(
     let Ok((player_sprite, inventory)) = players.single() else {
         return;
     };
-    let frame_index = player_sprite
-        .texture_atlas
-        .as_ref()
-        .map_or(0, |atlas| atlas.index);
+    let frame_index = player_sprite.texture_atlas.as_ref().map_or(0, |atlas| atlas.index);
 
     for (layer, mut sprite, mut visibility) in &mut layers {
         if let Some(atlas) = &mut sprite.texture_atlas {
@@ -368,22 +370,178 @@ pub(crate) fn sync_clothing_layers(
                         }
                     }
                 }
-            }
+            },
             None => {
                 *visibility = Visibility::Hidden;
+            },
+        }
+    }
+}
+
+fn hand_pose_for_direction(
+    slot: HandSlot,
+    direction: Direction,
+    is_bow: bool,
+    is_shield: bool,
+) -> (Vec3, f32, bool) {
+    match slot {
+        HandSlot::MainHand if is_bow => {
+            let v = direction.as_vec();
+            let behind =
+                matches!(direction, Direction::Up | Direction::UpLeft | Direction::UpRight);
+            let z = if behind { -0.02 } else { 0.10 };
+            let angle = v.y.atan2(v.x) - 0.15;
+            (Vec3::new(v.x * 13.0, v.y * 9.0 - 1.0, z), angle, false)
+        },
+        HandSlot::MainHand => match direction {
+            Direction::Down => (Vec3::new(-15.0, -5.0, 0.09), -0.35, false),
+            Direction::DownLeft => (Vec3::new(-16.0, -3.0, 0.09), 0.30, true),
+            Direction::Left => (Vec3::new(-17.0, -1.0, 0.08), 0.55, true),
+            Direction::UpLeft => (Vec3::new(-14.0, 2.0, -0.02), 0.75, true),
+            Direction::Up => (Vec3::new(14.0, 2.0, -0.02), -0.35, false),
+            Direction::UpRight => (Vec3::new(15.0, 1.0, -0.02), -0.65, false),
+            Direction::Right => (Vec3::new(16.0, -2.0, 0.08), -0.45, false),
+            Direction::DownRight => (Vec3::new(15.0, -5.0, 0.09), -0.25, false),
+        },
+        HandSlot::OffHand if is_shield => match direction {
+            Direction::Down => (Vec3::new(14.0, -4.0, 0.10), 0.0, false),
+            Direction::DownLeft => (Vec3::new(10.0, -4.0, 0.10), 0.0, false),
+            Direction::Left => (Vec3::new(2.0, -2.0, -0.03), 0.0, false),
+            Direction::UpLeft => (Vec3::new(-10.0, 0.0, -0.03), 0.0, true),
+            Direction::Up => (Vec3::new(-14.0, 1.0, -0.03), 0.0, true),
+            Direction::UpRight => (Vec3::new(-11.0, -1.0, -0.03), 0.0, true),
+            Direction::Right => (Vec3::new(-3.0, -2.0, 0.10), 0.0, false),
+            Direction::DownRight => (Vec3::new(9.0, -4.0, 0.10), 0.0, false),
+        },
+        HandSlot::OffHand => match direction {
+            Direction::Down => (Vec3::new(15.0, -5.0, 0.09), 0.0, false),
+            Direction::DownLeft => (Vec3::new(11.0, -4.0, 0.09), 0.0, false),
+            Direction::Left => (Vec3::new(5.0, -2.0, -0.03), 0.0, false),
+            Direction::UpLeft => (Vec3::new(-11.0, 0.0, -0.03), 0.0, true),
+            Direction::Up => (Vec3::new(-15.0, 1.0, -0.03), 0.0, true),
+            Direction::UpRight => (Vec3::new(-12.0, -1.0, -0.03), 0.0, true),
+            Direction::Right => (Vec3::new(-2.0, -2.0, 0.09), 0.0, false),
+            Direction::DownRight => (Vec3::new(10.0, -4.0, 0.09), 0.0, false),
+        },
+    }
+}
+
+pub(crate) fn sync_hand_layers(
+    attack_assets: Option<Res<attack::AttackAssets>>,
+    item_icons: Option<Res<ItemIcons>>,
+    registry: Res<ItemRegistry>,
+    players: Query<(&Player, &Sprite, &Inventory), (With<Player>, Without<HandLayerSprite>)>,
+    mut layers: Query<
+        (&HandLayerSprite, &mut Sprite, &mut Transform, &mut Visibility),
+        Without<Player>,
+    >,
+) {
+    let Ok((player, player_sprite, inventory)) = players.single() else {
+        return;
+    };
+    let col =
+        player_sprite.texture_atlas.as_ref().map_or(0, |a| a.index % HERO_ATLAS_COLUMNS as usize);
+    let phase = (col as f32) * std::f32::consts::FRAC_PI_2;
+    let bob_y = match (&player.action, player.status) {
+        (Some(PlayerAction::Attack(_)), _) => 2.0,
+        (Some(PlayerAction::Interact(_)), _) => 1.5,
+        (Some(PlayerAction::Hurt(_)), _) => -2.0,
+        (None, PlayerStatus::Idle) => phase.sin() * 0.8,
+        (None, PlayerStatus::Walking) => phase.sin().abs() * 1.6 - 0.6,
+        (None, PlayerStatus::Running) => phase.sin().abs() * 2.4 - 0.9,
+    };
+    let swing_rot = match &player.action {
+        Some(PlayerAction::Attack(timer)) => {
+            let f = timer.fraction();
+            (f - 0.35) * -1.4
+        },
+        _ => 0.0,
+    };
+
+    for (layer, mut sprite, mut transform, mut visibility) in &mut layers {
+        let item = match layer.0 {
+            HandSlot::MainHand => inventory.equipped_hands.main_hand.as_ref(),
+            HandSlot::OffHand => inventory.equipped_hands.off_hand.as_ref(),
+        };
+        let Some(item_id) = item else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+
+        let is_bow = registry.is_bow(item_id);
+        let is_shield = registry.is_shield(item_id);
+        let is_two_handed =
+            registry.handedness(item_id) == Some(crate::inventory::Handedness::TwoHanded);
+        let is_lantern = registry
+            .get(item_id)
+            .and_then(crate::inventory::ItemDefinition::role)
+            .is_some_and(|r| r == crate::inventory::ItemRole::Lantern);
+
+        let (mut pos, mut rot, flip_x) =
+            hand_pose_for_direction(layer.0, player.direction, is_bow, is_shield);
+        pos.x *= PLAYER_ART_SCALE;
+        pos.y *= PLAYER_ART_SCALE;
+        pos.y += bob_y * PLAYER_ART_SCALE;
+        if layer.0 == HandSlot::MainHand {
+            rot += swing_rot * if flip_x { -1.0 } else { 1.0 };
+            if matches!(player.action, Some(PlayerAction::Attack(_))) {
+                let d = player.direction.as_vec();
+                pos.x += d.x * 7.0 * PLAYER_ART_SCALE;
+                pos.y += d.y * 5.0 * PLAYER_ART_SCALE;
             }
         }
+        if matches!(player.status, PlayerStatus::Walking | PlayerStatus::Running) {
+            let swing_x = phase.cos()
+                * if layer.0 == HandSlot::MainHand { 1.4 } else { -1.2 }
+                * PLAYER_ART_SCALE;
+            pos.x += swing_x;
+        }
+
+        let base_size = if is_shield {
+            38.0
+        } else if is_lantern {
+            28.0
+        } else if is_bow {
+            44.0
+        } else if is_two_handed {
+            48.0
+        } else {
+            36.0
+        };
+        let size = base_size * PLAYER_ART_SCALE;
+
+        if let Some(handle) = attack_assets
+            .as_ref()
+            .and_then(|a| a.weapon_sprites.get(item_id))
+            .or_else(|| item_icons.as_ref().and_then(|i| i.0.get(item_id)))
+        {
+            if sprite.image != *handle {
+                sprite.image = handle.clone();
+            }
+        }
+        sprite.custom_size = Some(Vec2::splat(size));
+        sprite.flip_x = flip_x;
+        transform.translation = pos;
+        transform.rotation = Quat::from_rotation_z(rot);
+        *visibility = Visibility::Inherited;
     }
 }
 
 fn camera_zoom(
     mut wheel: MessageReader<MouseWheel>,
     keyboard: Res<ButtonInput<KeyCode>>,
+    ui_state: Option<Res<InventoryUiState>>,
     mut projections: Query<&mut Projection, With<Camera2d>>,
 ) {
+    let zoom_blocked = ui_state.as_ref().is_some_and(|state| state.open);
     let mut delta = 0.0_f32;
     for ev in wheel.read() {
-        delta -= ev.y * 0.08;
+        if !zoom_blocked {
+            delta -= ev.y * 0.08;
+        }
+    }
+    if zoom_blocked {
+        return;
     }
     if keyboard.pressed(KeyCode::BracketLeft) {
         delta += 0.02;
@@ -477,17 +635,14 @@ fn setup(
     let player_entity = commands
         .spawn((
             Sprite {
-                custom_size: Some(Vec2::splat(72.0)),
+                custom_size: Some(Vec2::splat(PLAYER_SPRITE_SIZE)),
                 ..Sprite::from_atlas_image(
                     base_sheet.clone(),
-                    TextureAtlas {
-                        layout: atlas_layout.clone(),
-                        index: 0,
-                    },
+                    TextureAtlas { layout: atlas_layout.clone(), index: 0 },
                 )
             },
             Transform::from_xyz(0.0, 0.0, 2.0),
-            YSorted { foot_offset: 32.0 },
+            YSorted { foot_offset: PLAYER_FOOT_OFFSET },
             player,
             CombatState::default(),
             inventory.clone(),
@@ -504,22 +659,16 @@ fn setup(
             .as_ref()
             .and_then(|item| clothing_sheets.get(item).cloned())
             .unwrap_or_default();
-        let visibility = if equipped.is_some() {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
+        let visibility =
+            if equipped.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         commands.spawn((
             ChildOf(player_entity),
             ClothingLayerSprite(slot),
             Sprite {
-                custom_size: Some(Vec2::splat(72.0)),
+                custom_size: Some(Vec2::splat(PLAYER_SPRITE_SIZE)),
                 ..Sprite::from_atlas_image(
                     initial_image,
-                    TextureAtlas {
-                        layout: atlas_layout.clone(),
-                        index: 0,
-                    },
+                    TextureAtlas { layout: atlas_layout.clone(), index: 0 },
                 )
             },
             Transform::from_xyz(0.0, 0.0, slot.z_offset()),
@@ -527,11 +676,17 @@ fn setup(
         ));
     }
 
-    commands.insert_resource(HeroVisualAssets {
-        base_sheet,
-        atlas_layout,
-        clothing_sheets,
-    });
+    for slot in [HandSlot::MainHand, HandSlot::OffHand] {
+        commands.spawn((
+            ChildOf(player_entity),
+            HandLayerSprite(slot),
+            Sprite { custom_size: Some(Vec2::splat(36.0 * PLAYER_ART_SCALE)), ..default() },
+            Transform::from_xyz(0.0, 0.0, 0.09),
+            Visibility::Hidden,
+        ));
+    }
+
+    commands.insert_resource(HeroVisualAssets { base_sheet, atlas_layout, clothing_sheets });
 
     commands.spawn((
         HealthUi,
@@ -571,6 +726,7 @@ impl Plugin for PlayerPlugin {
                     player_animations,
                     sync_equipment_assets,
                     sync_clothing_layers,
+                    sync_hand_layers,
                 )
                     .chain(),
             )
@@ -597,11 +753,7 @@ mod tests {
                 Health::Finite(90.0),
                 "Cassian — Health: 90",
             ),
-            (
-                GameLevel::Test,
-                Health::Infinite,
-                "Cassian — Health: Infinite",
-            ),
+            (GameLevel::Test, Health::Infinite, "Cassian — Health: Infinite"),
         ] {
             let mut app = App::new();
             app.add_plugins((MinimalPlugins, AssetPlugin::default()))
@@ -662,9 +814,8 @@ mod tests {
             assert!(pair[0].1 < pair[1].1);
         }
 
-        let vis_for = |target: ClothingSlot| {
-            layers.iter().find(|(s, _, _, _)| *s == target).unwrap().2
-        };
+        let vis_for =
+            |target: ClothingSlot| layers.iter().find(|(s, _, _, _)| *s == target).unwrap().2;
         assert_eq!(vis_for(ClothingSlot::Trousers), Visibility::Inherited);
         assert_eq!(vis_for(ClothingSlot::Shoes), Visibility::Inherited);
         assert_eq!(vis_for(ClothingSlot::BaseLayer), Visibility::Inherited);
@@ -679,10 +830,7 @@ mod tests {
             player.direction = Direction::Left;
             player.status = PlayerStatus::Running;
             inv.loot_items(
-                &[
-                    ItemId::new("crimson_bearcloak"),
-                    ItemId::new("iron_gauntlets"),
-                ],
+                &[ItemId::new("crimson_bearcloak"), ItemId::new("iron_gauntlets")],
                 &reg,
             );
         }
@@ -690,22 +838,14 @@ mod tests {
 
         let world = app.world_mut();
         let mut p_sprite_q = world.query_filtered::<&Sprite, With<Player>>();
-        let expected_index = p_sprite_q
-            .single(world)
-            .unwrap()
-            .texture_atlas
-            .as_ref()
-            .unwrap()
-            .index;
-        assert_eq!(expected_index, 18 + 8);
+        let expected_index =
+            p_sprite_q.single(world).unwrap().texture_atlas.as_ref().unwrap().index;
+        assert_eq!(expected_index, 2 * 18 + 8);
 
         let mut layer_q = world.query::<(&ClothingLayerSprite, &Visibility, &Sprite)>();
         for (layer, vis, sprite) in layer_q.iter(world) {
             assert_eq!(sprite.texture_atlas.as_ref().unwrap().index, expected_index);
-            if matches!(
-                layer.0,
-                ClothingSlot::OuterLayer | ClothingSlot::Gloves
-            ) {
+            if matches!(layer.0, ClothingSlot::OuterLayer | ClothingSlot::Gloves) {
                 assert_eq!(*vis, Visibility::Inherited);
             }
         }
@@ -714,74 +854,41 @@ mod tests {
     #[test]
     fn movement_uses_wasd_and_shift() {
         let mut app = App::new();
-        app.init_resource::<ButtonInput<KeyCode>>()
-            .add_systems(Update, movement::move_player);
+        app.init_resource::<ButtonInput<KeyCode>>().add_systems(Update, move_player);
         let entity = app.world_mut().spawn((player(), Transform::default())).id();
 
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyW);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyW);
         app.update();
-        assert_eq!(
-            app.world().get::<Transform>(entity).unwrap().translation.y,
-            8.0
-        );
-        assert_eq!(
-            app.world().get::<Player>(entity).unwrap().status,
-            PlayerStatus::Walking
-        );
-        assert!(matches!(
-            app.world().get::<Player>(entity).unwrap().direction,
-            Direction::Up
-        ));
+        assert_eq!(app.world().get::<Transform>(entity).unwrap().translation.y, 8.0);
+        assert_eq!(app.world().get::<Player>(entity).unwrap().status, PlayerStatus::Walking);
+        assert!(matches!(app.world().get::<Player>(entity).unwrap().direction, Direction::Up));
 
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::ShiftLeft);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ShiftLeft);
         app.update();
-        assert_eq!(
-            app.world().get::<Transform>(entity).unwrap().translation.y,
-            24.0
-        );
-        assert_eq!(
-            app.world().get::<Player>(entity).unwrap().status,
-            PlayerStatus::Running
-        );
+        assert_eq!(app.world().get::<Transform>(entity).unwrap().translation.y, 24.0);
+        assert_eq!(app.world().get::<Player>(entity).unwrap().status, PlayerStatus::Running);
 
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .release(KeyCode::KeyW);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::KeyW);
         app.update();
-        assert_eq!(
-            app.world().get::<Player>(entity).unwrap().status,
-            PlayerStatus::Idle
-        );
+        assert_eq!(app.world().get::<Player>(entity).unwrap().status, PlayerStatus::Idle);
     }
 
     #[test]
     fn camera_follows_player_after_movement_and_preserves_depth() {
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>()
-            .add_systems(Update, (movement::move_player, follow_player).chain());
-        app.world_mut()
-            .spawn((player(), Transform::from_xyz(10.0, -20.0, 2.0)));
-        let camera = app
-            .world_mut()
-            .spawn((Camera2d, Transform::from_xyz(0.0, 0.0, 1000.0)))
-            .id();
+            .add_systems(Update, (move_player, follow_player).chain());
+        app.world_mut().spawn((player(), Transform::from_xyz(10.0, -20.0, 2.0)));
+        let camera = app.world_mut().spawn((Camera2d, Transform::from_xyz(0.0, 0.0, 1000.0))).id();
 
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyD);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyD);
         app.update();
         assert_eq!(
             app.world().get::<Transform>(camera).unwrap().translation,
             Vec3::new(18.0, -20.0, 1000.0)
         );
 
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyW);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyW);
         app.update();
         let d = 8.0 * std::f32::consts::FRAC_1_SQRT_2;
         let cam = app.world().get::<Transform>(camera).unwrap().translation;
@@ -817,29 +924,16 @@ mod tests {
                 walkable[(ty * w + tx) as usize] = wx + wy <= 32.0;
             }
         }
-        let map = LevelWalkability {
-            width: w,
-            height: h,
-            tile_w: 1.0,
-            tile_h: 1.0,
-            walkable,
-        };
+        let map = LevelWalkability { width: w, height: h, tile_w: 1.0, tile_h: 1.0, walkable };
 
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>()
             .insert_resource(map)
-            .add_systems(Update, movement::move_player);
-        let entity = app
-            .world_mut()
-            .spawn((player(), Transform::from_xyz(0.0, 0.0, 2.0)))
-            .id();
+            .add_systems(Update, move_player);
+        let entity = app.world_mut().spawn((player(), Transform::from_xyz(0.0, 0.0, 2.0))).id();
 
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyW);
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyD);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyW);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyD);
         app.update();
         let p = app.world().get::<Player>(entity).unwrap();
         assert_eq!(p.direction, Direction::UpRight);
@@ -847,9 +941,7 @@ mod tests {
         let dist = t.truncate().length();
         assert!((dist - 8.0).abs() < 1e-2, "diagonal speed should match cardinal 8.0, got {dist}");
 
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .release(KeyCode::KeyW);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::KeyW);
         let before = t.truncate();
         for _ in 0..4 {
             app.update();
@@ -859,17 +951,13 @@ mod tests {
             after.distance(before) > 1.0,
             "expected player to glide along diagonal shore (before={before}, after={after})"
         );
-        assert!(app
-            .world()
-            .resource::<LevelWalkability>()
-            .is_footprint_walkable(after));
+        assert!(app.world().resource::<LevelWalkability>().is_footprint_walkable(after));
     }
 
     #[test]
     fn animation_handles_all_six_clips_and_directions() {
         let mut app = App::new();
-        app.init_resource::<Time>()
-            .add_systems(Update, player_animations);
+        app.init_resource::<Time>().add_systems(Update, player_animations);
         let mut p = player();
         p.direction = Direction::Left;
         let entity = app
@@ -882,80 +970,154 @@ mod tests {
             .id();
 
         let atlas_idx = |app: &App| {
-            app.world()
-                .get::<Sprite>(entity)
-                .unwrap()
-                .texture_atlas
-                .as_ref()
-                .unwrap()
-                .index
+            app.world().get::<Sprite>(entity).unwrap().texture_atlas.as_ref().unwrap().index
         };
 
         app.update();
-        assert_eq!(atlas_idx(&app), 18);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(230));
+        assert_eq!(atlas_idx(&app), 36);
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(230));
         app.update();
-        assert_eq!(atlas_idx(&app), 19);
+        assert_eq!(atlas_idx(&app), 37);
 
         app.world_mut().get_mut::<Player>(entity).unwrap().status = PlayerStatus::Walking;
         app.update();
-        assert_eq!(atlas_idx(&app), 22);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(120));
+        assert_eq!(atlas_idx(&app), 40);
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(120));
         app.update();
-        assert_eq!(atlas_idx(&app), 23);
+        assert_eq!(atlas_idx(&app), 41);
 
         app.world_mut().get_mut::<Player>(entity).unwrap().status = PlayerStatus::Running;
         app.update();
-        assert_eq!(atlas_idx(&app), 26);
+        assert_eq!(atlas_idx(&app), 44);
 
-        app.world_mut()
-            .get_mut::<Player>(entity)
-            .unwrap()
-            .trigger_attack_duration(0.24);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(10));
+        app.world_mut().get_mut::<Player>(entity).unwrap().trigger_attack_duration(0.24);
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(10));
         app.update();
-        assert_eq!(atlas_idx(&app), 18 + 12);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(120));
+        assert_eq!(atlas_idx(&app), 36 + 12);
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(120));
         app.update();
-        assert_eq!(atlas_idx(&app), 18 + 13);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(200));
+        assert_eq!(atlas_idx(&app), 36 + 13);
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(200));
         app.update();
         assert!(app.world().get::<Player>(entity).unwrap().action.is_none());
-        assert_eq!(atlas_idx(&app), 26);
+        assert_eq!(atlas_idx(&app), 44);
 
-        app.world_mut()
-            .get_mut::<Player>(entity)
-            .unwrap()
-            .trigger_interact();
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(10));
+        app.world_mut().get_mut::<Player>(entity).unwrap().trigger_interact();
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(10));
         app.update();
-        assert_eq!(atlas_idx(&app), 18 + 15);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(250));
+        assert_eq!(atlas_idx(&app), 36 + 15);
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(250));
         app.update();
-        assert_eq!(atlas_idx(&app), 18 + 16);
+        assert_eq!(atlas_idx(&app), 36 + 16);
 
-        app.world_mut()
-            .get_mut::<Player>(entity)
-            .unwrap()
-            .trigger_hurt();
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(10));
+        app.world_mut().get_mut::<Player>(entity).unwrap().trigger_hurt();
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(10));
         app.update();
-        assert_eq!(atlas_idx(&app), 18 + 17);
+        assert_eq!(atlas_idx(&app), 36 + 17);
+
+        let all_dirs = [
+            Direction::Down,
+            Direction::DownLeft,
+            Direction::Left,
+            Direction::UpLeft,
+            Direction::Up,
+            Direction::UpRight,
+            Direction::Right,
+            Direction::DownRight,
+        ];
+        let mut rows: Vec<usize> = all_dirs.iter().map(|d| d.atlas_row()).collect();
+        rows.sort_unstable();
+        assert_eq!(rows, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn hand_layers_show_equipped_weapons_and_hide_when_unarmed() {
+        use bevy::asset::{AssetApp, AssetPlugin};
+
+        let reg = ItemRegistry::load_default();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<TextureAtlasLayout>()
+            .insert_resource(GameLevel::Test)
+            .insert_resource(reg.clone())
+            .add_systems(Startup, setup)
+            .add_systems(Update, (player_animations, sync_hand_layers).chain());
+        app.update();
+
+        let hand_state = |app: &mut App| -> (Visibility, Visibility, Vec3, Vec3) {
+            let world = app.world_mut();
+            let mut q = world.query::<(&HandLayerSprite, &Visibility, &Transform)>();
+            let mut main = (Visibility::Hidden, Vec3::ZERO);
+            let mut off = (Visibility::Hidden, Vec3::ZERO);
+            for (slot, vis, t) in q.iter(world) {
+                match slot.0 {
+                    HandSlot::MainHand => main = (*vis, t.translation),
+                    HandSlot::OffHand => off = (*vis, t.translation),
+                }
+            }
+            (main.0, off.0, main.1, off.1)
+        };
+
+        // Unarmed Test level starts with both hands hidden.
+        let (main_v, off_v, _, _) = hand_state(&mut app);
+        assert_eq!(main_v, Visibility::Hidden);
+        assert_eq!(off_v, Visibility::Hidden);
+
+        // Equip sword + shield -> both visible, facing Down (weapon in front).
+        {
+            let world = app.world_mut();
+            let mut pq = world.query::<(&mut Player, &mut Inventory)>();
+            let (mut player, mut inv) = pq.single_mut(world).unwrap();
+            player.direction = Direction::Down;
+            inv.loot_items(&[ItemId::new("frostbrand"), ItemId::new("nordic_oak_shield")], &reg);
+        }
+        app.update();
+        let (main_v, off_v, main_down, off_down) = hand_state(&mut app);
+        assert_eq!(main_v, Visibility::Inherited);
+        assert_eq!(off_v, Visibility::Inherited);
+        assert!(main_down.z > 0.0);
+        assert!(off_down.z > 0.0);
+
+        // Rotating through all 8 directions updates offsets and puts hands behind when facing Up.
+        let mut seen_main_positions = Vec::new();
+        for dir in [
+            Direction::Down,
+            Direction::DownLeft,
+            Direction::Left,
+            Direction::UpLeft,
+            Direction::Up,
+            Direction::UpRight,
+            Direction::Right,
+            Direction::DownRight,
+        ] {
+            let world = app.world_mut();
+            let mut pq = world.query::<&mut Player>();
+            pq.single_mut(world).unwrap().direction = dir;
+            app.update();
+            let (_, _, mp, op) = hand_state(&mut app);
+            if matches!(dir, Direction::Up | Direction::UpLeft | Direction::UpRight) {
+                assert!(mp.z < 0.0, "main hand should render behind torso for {dir:?}");
+                assert!(op.z < 0.0, "off hand should render behind torso for {dir:?}");
+            }
+            seen_main_positions.push((mp.x.round() as i32, mp.y.round() as i32));
+        }
+        seen_main_positions.sort_unstable();
+        seen_main_positions.dedup();
+        assert!(seen_main_positions.len() >= 6);
+
+        // Loot and equip 2H claymore -> main hand shown, off-hand hidden.
+        {
+            let world = app.world_mut();
+            let mut pq = world.query::<&mut Inventory>();
+            let mut inv = pq.single_mut(world).unwrap();
+            let claymore = ItemId::new("ember_claymore");
+            inv.loot_items(std::slice::from_ref(&claymore), &reg);
+            assert!(inv.toggle_equip(&claymore, &reg));
+        }
+        app.update();
+        let (main_v, off_v, _, _) = hand_state(&mut app);
+        assert_eq!(main_v, Visibility::Inherited);
+        assert_eq!(off_v, Visibility::Hidden);
     }
 }

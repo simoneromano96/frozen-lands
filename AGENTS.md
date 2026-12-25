@@ -1,17 +1,120 @@
-# AGENTS.md — Frozen Lands
+# Frozen Lands — Agent Rules & Decision Log
 
-Guidance for any AI agent or contributor working in this repo. This file is
-intentionally short: it is the entry point, not the encyclopedia. Follow the
-links instead of duplicating detail here.
+## 1. MANDATORY: Update this file whenever you decide or edit
 
-## What this is
+- Every AI session that makes a decision, edits code/assets/config, changes project direction, or uncovers an important constraint **must record it in the Decision & Change Log below before finishing**.
+- Add each new entry **at the top of the log** (newest first). Never delete, rewrite, or reorder older entries; log reversals or corrections as a new dated entry.
+- Each entry must state: **date + task**, **decisions made (and why)**, **files changed**, **verification run**, and **follow-ups / caveats**. Skip only purely cosmetic typo fixes.
+- Also keep the **Project Snapshot** below current whenever an invariant or convention in it changes (atlas layout, layer order, asset dimensions, file paths, render order, tooling).
 
-A cozy 2D Bevy RPG (Rust, Bevy 0.20) set in snowbound Eryndor, following
-**Cassian** through Hearthstead Crossing and its Viking longhouse on the road
-to Winterholme. Player-facing overview: [README.md](README.md). World and
-story bible: [STORY.md](STORY.md).
+## 2. Project Snapshot (keep current)
 
-## Run and test
+- **Game / engine**: *Frozen Lands*, cozy Nordic dark-fantasy action RPG in Bevy 0.20 (Rust 2024). Code lives in `src/{main.rs,player,world,inventory,quest,abilities}`.
+- **Levels**: painted-scene levels (`assets/levels/*.ron`) with `walkmask`, `world_size`, and ordered `layers: [{ image, sort }]`. `sort` is `Background` (z=0), `Overlay` (z=100), or `GroundLine([(x,y),...])` (occluder sliced into 32 px source-pixel columns; per-column z via `y_sort_z`). Legacy `background` / `foreground` shorthand and legacy tileset levels remain supported. Shared z model: `y_sort_z(foot_y) = clamp(50 - foot_y * 0.01, 25, 75)` for Y-sorted entities/layers/combat FX; `SCENE_TOP_OVERLAY_Z = 110` for reticle/charge bar; player child clothing/hand offsets stay below occluders (max local +0.09 vs min occluder gap ~0.14). Hearthstead Crossing uses tightly traced `hearthstead_crossing_fg_bridge_{far,near}.png` (1152×864 RGBA, pixel copies of bg rail pixels; transparent elsewhere) for both bridge railings.
+- **Equipment data**: `assets/items/equipment.items.ron` is the source of truth for items, icons, and clothing `sheet` paths (loaded/validated in `src/inventory/catalog.rs`). `cargo test` asserts sheet/icon/prop dimensions — run it after any asset layout change.
+- **Art direction**: Banner Saga × Drova hand-painted matte gouache; desaturated cold Nordic palette; crisp dark charcoal ink outlines (`#14171E`); natural top-left key light; RGBA transparent backgrounds, no text/grid lines/borders. Realistic-leaning adult 1:6.5 proportions, never chibi/flat-vector.
+- **Hero atlas** (`assets/player/spritesheet.png`): 4608×2048 RGBA = 18 columns × 8 rows of 256×256 frames.
+  - Rows: `Down, DownLeft, Left, UpLeft, Up, UpRight, Right, DownRight`.
+  - Columns: `Idle 0–3`, `Walk 4–7`, `Run 8–11`, `Attack 12–14`, `Interact 15–16`, `Hurt 17` (mirrors `src/player/mod.rs`).
+  - Feet baseline y ≈ 227, horizontal center x ≈ 128; soft contact shadow lives only in the base sheet.
+  - Cassian: unarmed/unarmored base (dark-slate short-sleeve under-tunic + belt, breeches, leather foot wraps), tousled copper-red hair, cobalt woad under his **left** eye (viewer's right when facing Down/3-4 fronts; shown on the cheek in both Left and Right profiles per art spec).
+- **Clothing layers** (`assets/player/clothing/`, 15 sheets, 4608×2048 RGBA, same layout/poses as the base):
+  - Render order: `Trousers → Shoes → BaseLayer → MidLayer → OuterLayer → Gloves → Helmet`.
+  - Layers contain **garment pixels only** (no ground shadow). They must stay transparent wherever lower renders should show: parted coat fronts reveal inner layers, base/mid/outer layers never cover legs or head, trousers/shoes never overwrite upper wear.
+  - `head_scarf` and `head_hood` occupy the Helmet slot. `head_helm` keeps the nasal guard on front/side rows and hides it on `Up/UpLeft/UpRight`. `head_hood` hides hair, adds shoulder pelt on back rows, and covers stray base hair with a fur cap.
+  - Inventory paper-doll preview uses frame index 0 of each sheet.
+- **Props** (`assets/props/`): 512×512 per frame; two-frame sheets are 1024×512 side by side (frame 0 left, frame 1 right). World chests (`weapons_chest` / `clothing_chest` frames) render at 112×112 units (`CHEST_SPRITE_SIZE`, foot offset `CHEST_SPRITE_SIZE * 0.375 = 42`) in both painted levels (`spawn_level_chest`) and test-level chests; chest interaction range stays `CHEST_INTERACT_RANGE = 84`.
+- **Character proportions**: player frame renders at 240×240 world units (~189 visible height, `PLAYER_FOOT_OFFSET = PLAYER_SPRITE_SIZE * 4/9 ≈ 106.7`, `PLAYER_ART_SCALE = 3.33` relative to the original 72px frame); NPC frames render at 190×190 (~172 visible height, foot offset `NPC_SPRITE_SIZE * 0.45 ≈ 85.5`, quest marker 57px font at y≈113). Clothing layers share `PLAYER_SPRITE_SIZE`; hand weapons, swing/parry/projectile/hit FX, and bow charge bar scale via `PLAYER_ART_SCALE`; keep Y-sort foot offsets and player-relative effect offsets in sync when resizing. Longhouse NPC anchors: Torvald `(1202.0, 600.0)` on the forge slab edge between the forge mouth and anvil, Maeve `(420.0, 580.0)` beside the potion table's right/front corner; both verified walkable with the 14px footprint (clearance 16 / 33).
+- **Art generation pipeline (not committed; lived in `/tmp/opencode/pipeline`)**: generated per-direction loco/action grids with an image model, sliced and normalized with Python/PIL + numpy/scipy, then built clothing layers by editing 6×3 base contact sheets and extracting garment pixels against the base frames with semantic zone masks. `github-copilot/gpt-image-2.5-flare` was primary; after its monthly quota ran out, `openrouter/openai/gpt-image-2.6-flare` was the working fallback (`opencode/*` image models fail with invalid credential; `openrouter/google/gemini-nano-banana-3` works but rejects 2:1 aspect). `art_references/` is git-ignored.
+
+- **Story canon**: `STORY.md` is the lore bible. The game follows Cassian (the Winterholme background story is history/legend, not present-day characters), and the hidden truth about the Azurine meteorites is **not yet revealed in-game** — do not surface it in dialog or quests.
+
+## 3. Decision & Change Log (newest first — add new entries directly below this line)
+
+### 2026-12-25 — Align branch with updated master; separate the Rust-skills set from AGENTS.md
+
+- **Task**: This branch (PR #3) diverged before `master` had an `AGENTS.md`; master then added a 518-line `AGENTS.md` (Frozen Lands rules/snapshot/decision log on top, the Rust-skills index embedded below it) plus code, asset, and tooling changes. Align the branch with master and fix `AGENTS.md` so the skill set is separated, per the original request, without losing master's rules or history.
+- **Decisions**
+  - Merged `origin/master` (`cf89564`) into this branch. The only conflict was the add/add on `AGENTS.md`; every other master change (src formatting/lint fixes, layered-scene and art assets, `Cargo.toml` lints, new `clippy.toml`/`rustfmt.toml`, README, `.gitignore`) was taken as-is — this alignment changes no code.
+  - Kept master's Frozen Lands rules, Project Snapshot, and Decision & Change Log verbatim as the body of `AGENTS.md` (including this mandatory-log rule and all older entries, unreordered). Removed the `rust-skills` frontmatter and Rust-skills index from `AGENTS.md` and moved them **verbatim** to `.agents/skills/rust-skills/SKILL.md`, where the frontmatter now belongs.
+  - Kept the in-game abilities skill set separate at `.agents/skills/frozen-lands-abilities/SKILL.md` and re-verified it against the merged code: the master diff to `src/abilities/` is formatting-only, so its mana/cooldown/projectile numbers are unchanged.
+  - Added §4 (separated-skills links, so neither skill set gets inlined back) and §5 (run/test, including the clippy/lint config master added), plus a story-canon bullet in the Snapshot. Still-accurate run instructions were carried over from this branch's earlier lean `AGENTS.md` draft; its snapshot details superseded by master's were dropped.
+- **Files changed**: `AGENTS.md` (resolved against master); added `.agents/skills/rust-skills/SKILL.md` (extracted verbatim from master's `AGENTS.md`); `.agents/skills/frozen-lands-abilities/SKILL.md` (unchanged, re-verified); merge brought in all other master files listed above unchanged.
+- **Verification**: merge conflict limited to `AGENTS.md`; extracted Rust-skills body diffed byte-identical against master's segment and absent from the new `AGENTS.md`; all pre-existing log entries still present in order; relative links resolve; skill numbers re-grepped against merged `src/abilities/mod.rs` and `src/player/attack.rs`. `cargo test`/`cargo clippy` **not** run — no Rust toolchain in the sandbox; this commit is docs-only on top of master's already-verified code.
+- **Caveats / follow-ups**: `rules/<id>.md` files referenced by the Rust-skills index are still not vendored — fetch them from the URL given in `.agents/skills/rust-skills/SKILL.md` when a rule is needed (same as the previous single-file install). Run `cargo test` and `cargo clippy --all-targets -- -D warnings` locally/CI before merging. The stale README art-suite description noted in the 2026-12-25 art-pass entry below remains untouched (out of scope here).
+
+### 2026-12-25 — Forge/table NPC anchors and larger chests
+
+- **Task**: Torvald still stood below the anvil rather than between the anvil and the forge; Maeve still read a step away from the potion table; all world chests looked tiny next to the scaled characters.
+- **Decisions**
+  - Moved Torvald `(1240.0, 622.0)` → `(1202.0, 600.0)` (left/front of the anvil on the forge slab edge, between forge mouth and anvil; 9-point footprint clearance 16px) and Maeve `(340.0, 604.0)` → `(420.0, 580.0)` (beside the potion table's right/front corner, overlapping the tabletop edge instead of standing below it; clearance 33px). Both anchors verified with the existing 14px walk footprint and previewed with props/chests composited over the background.
+  - Added shared `CHEST_SPRITE_SIZE = 112.0` and derived `CHEST_FOOT_OFFSET = size * 0.375 = 42.0` in `world/mod.rs`; applied to `spawn_level_chest` (all painted-level chests) and the two test-level chest spawns via the shared constant. Chests grow 64→112 world units (1.75× linear, ~99×80 visible pixels) while interaction range stays 84.
+  - Left crates/barrels/racks/stands and enemy wolves at their existing 64/68-unit sizes; only chests were requested.
+- **Files changed**: `assets/levels/longhouse_interior.ron`; `src/world/mod.rs`; `src/world/test_level.rs`; `AGENTS.md`.
+- **Verification**: `cargo fmt`; `cargo test` → 44 passed, 0 failed (includes interior NPC/chest walkability and level transition tests); `cargo clippy --all-targets -- -D warnings` clean; composited previews over `hearthstead_longhouse_bg.png` with chests at 110/112/128 and Torvald/Maeve candidate anchors.
+- **Caveats / follow-ups**: Longhouse Armory Chest remains at `(983.0, 702.7)` while Torvald's dialogue mentions it being "just south of my anvil"; adjust wording/anchor later if desired. Larger chests may slightly overlap neighboring props if new chests are placed near them; keep ~56px half-width in mind.
+
+### 2026-12-25 — Longhouse NPC placement and larger character proportions
+
+- **Task**: Blacksmith Torvald stood too far left of the forge/anvil, Healer Maeve stood off to the right of the potion table, and both NPCs still read too small against the painted longhouse; Cassian also needed to remain visibly larger than NPCs.
+- **Decisions**
+  - Moved Torvald from `(1136.6, 622.1)` to `(1240.0, 622.0)` (in front of the anvil/forge, 9-point walk footprint clearance 21px) and Maeve from `(399.4, 633.6)` to `(340.0, 604.0)` (centered in front of the potion table, clearance 21px).
+  - Increased NPC frame size 160→**190** world units (visible body ≈172 units, foot offset `0.45 × size` ≈85.5, quest marker font 48→57px, marker y auto-follows frame half +18). Increased Cassian 216→**240** world units (visible body ≈189 units, `PLAYER_FOOT_OFFSET = size × 4/9` ≈106.7, `PLAYER_ART_SCALE = 3.33`) so the hero stays ~10% taller than NPCs while both groups fit the painted furniture and forge/table scale.
+  - Derived NPC foot offset and quest-marker y from `NPC_SPRITE_SIZE` to avoid stale constants on future resizes.
+- **Files changed**: `assets/levels/longhouse_interior.ron`; `src/world/mod.rs`; `src/player/mod.rs`; `AGENTS.md`.
+- **Verification**: `cargo fmt`; `cargo test` → 44 passed, 0 failed (includes interior NPC footprint walkability and level transition tests); `cargo clippy --all-targets -- -D warnings` clean; Python composites over `hearthstead_longhouse_bg.png` checked for new anchors and 190/200/240 size combinations.
+- **Caveats / follow-ups**: Dialogue still says the Hall Armory Chest is "just south of my anvil" although the chest remains at `(983.0, 702.7)`; adjust text or chest anchor if that mismatch becomes noticeable. Wolves/props remain at existing sizes; unrelated working-tree asset edits (`head_hood.png`, bridge foreground PNGs) left untouched.
+
+### 2026-12-25 — Character proportions: painted-scene scale and larger Cassian
+
+- **Task**: Player and NPCs looked tiny against the 1536×1152 / 1920×1440 painted scene backgrounds; after the initial scale-up, Cassian still read smaller than NPCs (especially hooded Scout Freya) in-game, so the hero needed to be larger.
+- **Decisions**
+  - Replaced the original 72×72 world sprite frames with painted-scene-appropriate sizes: player frame 180→**216** world units (visible body ≈183 units, 3× the original 72px art scale) and NPC frames 72→**160** world units (visible body ≈153 units, matching the 512px portraits' ~95% body fill). Cassian now reads clearly as the larger hero without dwarfing furniture or doorways.
+  - Derived dependent visuals from shared constants: clothing layers use `PLAYER_SPRITE_SIZE`; hand offsets, weapon sprite sizes, swing/parry arcs, projectiles, hit sparks, and bow charge bar use `PLAYER_ART_SCALE`; player/NPC `YSorted.foot_offset` updated to 96/72; player-origin combat FX z uses `PLAYER_FOOT_OFFSET`; NPC overhead quest marker moved to y≈98 with 48px font.
+  - Left enemy wolves and props at their existing sizes to keep this change scoped to the requested player/NPC proportions.
+- **Files changed**: `src/player/mod.rs`; `src/player/attack.rs`; `src/world/mod.rs`; `AGENTS.md`.
+- **Verification**: `cargo test` → 44 passed, 0 failed; `cargo clippy --all-targets -- -D warnings` clean; `cargo fmt` applied; Python composites over both painted backgrounds visually checked at 180/200/216/234 player sizes and 216 chosen.
+- **Caveats / follow-ups**: Wolves (`68px` frame, foot offset 28) and other combat ranges/interaction radii were not rescaled; revisit if enemies look undersized next to the new character scale. Unrelated working-tree changes (`assets/player/clothing/head_hood.png`, bridge foreground PNGs, external `AGENTS.md` update) were left untouched.
+
+### 2026-12-25 — Layered painted scenes: bridge railing occlusion + Y-sorted combat FX
+
+- **Task**: Player (and wolves) rendered above bridge railings because railings were baked into the z=0 background; the existing `scene.foreground` fixed z=8 overlay was insufficient (would cover characters in front of the rail and all combat FX).
+- **Decisions**
+  - Added `scene.layers` with `PaintedLayer { image, sort }` and `LayerSort = Background | Overlay | GroundLine(points)` in `world/level.rs`; legacy `background` / `foreground` shorthands still resolve into the same ordered layer list. Validation requires a non-empty walkmask, at least one background layer, non-empty unique valid images, and ≥1 finite in-bounds ground-line point.
+  - `GroundLine` occluders render as 32 px source-pixel column slices via `Sprite::rect` with z interpolated from the polyline at each slice center, so entities north of the rail base draw behind it and entities south draw in front.
+  - Shared `y_sort_z(foot_y) = clamp(50 - foot_y * 0.01, 25, 75)` used by `YSorted` entities and scene layers. Steep 0.01/px slope guarantees ≥0.14 z separation when standing at the walk footprint boundary against an occluder, exceeding the player's max child layer offset (+0.09). Fixed planes: background 0, overlay 100, top overlay 110.
+  - Layer PNGs load via synchronous `SceneLayerLoader` (`SceneLayerAsset`) so dimensions are known before slicing; changed its `RenderAssetUsages` from `MAIN_WORLD` to `default()` because render-world usage is required for GPU upload (MAIN_WORLD-only made the level background invisible). Cloned images are added to `Assets<Image>` and handles retained in `ActiveWorldLevel`.
+  - Bridge railings exported as exact pixel copies of background pixels (RGBA, alpha mask only) so compositing over the untouched background is seamless; no inpainting required. Masks were initially too generous around posts/beams and covered surrounding deck/snow/water; retraced tightly around post/rail/baluster silhouettes, preserving the gaps between rails so wolves/players are not painted over by background chunks. Only the near railing occludes the deck; far railing sorts per ground line; east-bank approach stays in front of the near rail.
+  - Combat FX (swing arc, parry ward, hit sparks, arrows/spells) now derive z from `y_sort_z` instead of fixed 3.3–5.4 so railing layers can occlude them; cursor reticle and bow charge bar moved to `SCENE_TOP_OVERLAY_Z = 110` as UI-like markers.
+- **Files changed**: `src/world/level.rs`; `src/world/mod.rs`; `src/player/attack.rs`; `assets/levels/intro.ron`; added `assets/levels/hearthstead_crossing_fg_bridge_far.png` and `assets/levels/hearthstead_crossing_fg_bridge_near.png`; `README.md`; `AGENTS.md`.
+- **Verification**: `cargo test` → 44 passed, 0 failed (includes layered schema validation, ground-line interpolation/sorting, intro level deck-vs-bank layer ordering and layer cleanup on transition); `cargo clippy --all-targets` clean; visually checked in-game screenshot plus Python composites of cutouts over green/simulated characters.
+- **Caveats / follow-ups**: Foreground masks are hand-traced from the 1152×864 background; generator script lives only at `/tmp/opencode/make_fg2.py` (not committed). Future occluders with branching silhouettes need either separate `GroundLine` layers or a more automated matte/depth-map pipeline. Ground-line baselines approximate the post bases (near: (1040,1150)→(1498.3,915); far: (850,1041.7)→(1308.3,811.7) in world_size coords). The concurrent rustfmt/clippy config + unexpected lint fixes in other files were not part of this task.
+
+### 2026-12-25 — Realistic art pass: 8-direction hero, 15 clothing layers, 4 painted props
+
+- **Decisions**
+  - Replaced the flat/cartoon placeholder hero with a hand-painted 18×8 unarmed base atlas; built each row from a 4×3 loco grid (idle/walk/run) and a 3×2 action grid (attack/interact/hurt) generated in the target style.
+  - Normalized frames per row: loco scale from idle median height → 204 px; action scale from interact median height → 198 px (256 px cell); baseline snapped to y ≈ 227, bbox center x ≈ 128; added a soft elliptical contact shadow in the base sheet only.
+  - Woad tattoo placed on the viewer's right side of the face for Down/DownLeft/DownRight and shown on the cheek in both Left and Right profiles, following the explicit art spec (Right profile technically shows his right side, but the spec requires the woad visible there).
+  - Generated base anim grids plus 4 complete outfits (`head_helm`, `head_hood`, `outer_frostfur`, `outer_crimson`) with `github-copilot/gpt-image-2.5-flare` at 4K; when that provider hit its monthly quota, completed the remaining item×direction edits with `openrouter/openai/gpt-image-2.6-flare` (1536×768 output = 256 px per cell, still pixel-locked after per-cell alignment).
+  - Clothing layers were extracted from edited 18-frame contact sheets via diff + palette-cue + semantic zone masks (`base`, `mid`, `outer`, `trousers`, `shoes`, `gloves`, `head/hood/scarf` modes) so upper layers leave openings transparent, don't claim lower-layer regions, and stay aligned to the base atlas pixel-for-pixel.
+  - Back-view outer coats force full torso coverage (no "opening" on back rows); `head_helm` back rows have no nasal guard; `head_hood` back rows use a shoulder pelt zone, and a post-extraction fur-cap patch covers base hair tufts above the pelt on `Up/UpLeft/UpRight`.
+  - Regenerated all four prop assets in the realistic painted style: `outfit_stand` (512×512), `snow_crates_barrels`, `weapons_chest`, `clothing_chest` (1024×512, two frames). Frame pairs share a baseline; chest pairs share one scale factor so open/closed bodies match; crate and barrel are scaled independently to fit.
+  - Added the mandatory "update AGENTS.md on every decision/edit" rule, the Project Snapshot, and this Decision & Change Log at the top of `AGENTS.md` (on user request), keeping the existing Rust-skills index below untouched.
+- **Files changed**: `AGENTS.md`; `assets/player/spritesheet.png`; all 15 files in `assets/player/clothing/`; `assets/props/{outfit_stand,snow_crates_barrels,weapons_chest,clothing_chest}.png`.
+- **Verification**: all 19 PNGs checked for exact dimensions and RGBA mode; base frames measured (feet bottom y=227, center x=127–128, max width ≤ 238 px); reviewed every clothing item across all 8 directions plus 4 full 7-layer outfits across all frames; `cargo test` → 44 passed, 0 failed.
+- **Caveats / follow-ups**: `assets/player/clothing/head_hood.png` final fur-cap patch was left uncommitted at handoff (earlier passes were committed externally in `9d69c5f` / `0be4d57`). `README.md` still describes the art suite as "18×4 layered hero" / cel-shaded storybook — stale, update when next touching docs. The Python extraction/generation pipeline was kept in `/tmp/opencode/pipeline` and is not versioned; recreate or move it into the repo if asset iteration resumes.
+
+---
+
+## 4. Separated skills (do not inline back into this file)
+
+Skill sets live in their own files under `.agents/skills/`; this file only links to them. Do not paste their tables or indexes back into `AGENTS.md`.
+
+- **Rust skills** — [.agents/skills/rust-skills/SKILL.md](.agents/skills/rust-skills/SKILL.md): the Rust rules index formerly embedded below the Decision & Change Log in this file (268 rules across 26 categories). Use it whenever editing `.rs` files or `Cargo.toml`, fixing borrow-checker/lifetime/Send errors, designing a public API, writing async or unsafe code, or tuning performance. The `rules/<id>.md` files it references are not vendored — fetch them from the `leonardomso/rust-skills` URL given in that file (single-file install), as before.
+- **In-game abilities (skill set)** — [.agents/skills/frozen-lands-abilities/SKILL.md](.agents/skills/frozen-lands-abilities/SKILL.md): Cassian's hotbar slots 1–0, mana/cooldown rules, and per-skill effects/numbers. Read it before touching `src/abilities/`, the hotbar, mana, cooldowns, or spell projectiles. When adding/changing a skill, update the code, that file's table, the README Controls line, and the ability tests together.
+
+## 5. Run and test
 
 ```sh
 cargo run                                                   # default: levels/intro.ron
@@ -20,96 +123,10 @@ cargo run -- --level levels/longhouse_interior.ron          # Hearthstead Longho
 cargo run -- --test-level                                   # test arena (infinite health, all loot)
 cargo test                                                  # inline unit tests live next to the code
 cargo fmt
+cargo clippy --all-targets -- -D warnings
 ```
 
-- Rust: stable toolchain (`rust-toolchain.toml`); Bevy 0.20 needs Rust
-  1.97.1+. On Linux, install Bevy's native deps first (see README).
-- `--level` and `--test-level` are mutually exclusive (the binary exits
-  with code 2 if both are given).
-- For standalone builds, put `assets/` next to the executable or set
-  `BEVY_ASSET_ROOT` to the directory containing `assets/`.
-
-## Repo map
-
-| Path | What lives there |
-| --- | --- |
-| `src/main.rs` | Binary entry point, CLI level selection, plugin registration |
-| `src/player/` | Cassian, movement, combat (`attack.rs`: melee, parry, bow, projectiles) |
-| `src/abilities/` | Magic & ability hotbar — see the separated skill set below |
-| `src/inventory/` | Data-driven equipment (`catalog.rs`, `ItemRegistry`) and paper-doll UI |
-| `src/quest/` | `QuestJournal`, NPC dialogs, quest tracker UI |
-| `src/world/` | Level loading, tilemaps/tilesets, enemies, frost shader, test arena |
-| `assets/levels/*.ron` | Levels (Option B painted scenes + legacy tilemap levels) |
-| `assets/items/equipment.items.ron` | All weapons, shields and layered clothing |
-| `assets/tiles/*.tileset.ron` | Tile definitions and collision for tilemap levels |
-| `assets/shaders/frost_overlay.wgsl` | Frost overlay shader |
-
-## Skill set — separated, not in this file
-
-The full skill/ability set (hotbar slots, mana and cooldown rules, per-skill
-effects and numbers, and how to add a new skill) lives **separately** in its
-own skill file:
-
-**[.agents/skills/frozen-lands-abilities/SKILL.md](.agents/skills/frozen-lands-abilities/SKILL.md)**
-
-Read that file before touching `src/abilities/`, the 1–0 hotbar, mana,
-cooldowns, or spell projectiles. Do not copy its tables into this file.
-
-When you add or change a skill, update all of these in the same change:
-
-1. `src/abilities/mod.rs` — the code is the source of truth (names, mana
-   costs, cooldowns, effects).
-2. `.agents/skills/frozen-lands-abilities/SKILL.md` — keep its skill table
-   in sync with the code.
-3. The Controls section of `README.md` — one player-facing line.
-4. The ability tests in `src/abilities/mod.rs` (`#[cfg(test)]`).
-
-## Conventions observed in this codebase
-
-- **One plugin per domain.** Each module exposes a `*Plugin` struct
-  (`PlayerPlugin`, `InventoryPlugin`, `AbilityPlugin`, `QuestPlugin`,
-  `WorldPlugin`, `FrostShaderPlugin`) registered in `src/main.rs`.
-  Resources are created with `init_resource`; UI lives in a sibling
-  `ui.rs` (`player` is the exception: `attack.rs` + `movement.rs`).
-- **Explicit system ordering.** Ordering matters (e.g. abilities run
-  `.after(crate::player::attack)`); use `.chain()` / `.after()` rather
-  than relying on registration order.
-- **Data-driven content.** Levels, items and tilesets are RON + serde
-  under `assets/`, loaded and validated through registries (e.g.
-  `ItemRegistry::load_default()`). Prefer extending RON data over
-  hard-coding content in Rust — but a RON schema change means updating
-  the serde structs, the `.ron` files, and their tests together.
-- **Two level formats, both supported.** Option B painted-scene levels
-  (`scene.background` + `scene.walkmask`) are current; legacy
-  `.tileset.ron` tilemap levels must keep working.
-- **Tests are inline and lightweight.** Each module has `#[cfg(test)]`
-  tests that build a minimal `App` (init only the resources/systems
-  under test, spawn entities directly, then `app.update()`). Follow
-  that pattern instead of needing a window or the full game.
-- **Bevy 0.20 APIs.** e.g. `MessageWriter<AppExit>` (not `EventWriter`),
-  `ImagePlugin::default_linear()`, `bevy_ecs_tilemap` with the `atlas`
-  feature. Check existing code before assuming an older Bevy API.
-
-## Assets
-
-- Asset paths in code and RON are relative to `assets/`
-  (e.g. `"levels/intro.ron"`, `"items/sword_frostbrand.png"`).
-- Do not rename or move an asset without grepping code and RON for the
-  old path first.
-- Style is a cohesive stylized Nordic storybook suite; new art should
-  match the existing palettes/sizes rather than introducing a new look.
-
-## Story continuity
-
-`STORY.md` is canon for lore. Key constraints: the game follows Cassian
-(the Winterholme background story is history/legend, not present-day
-characters), and the hidden truth about the Azurine meteorites is **not
-yet revealed in-game** — do not surface it in dialog or quests.
-
-## Before finishing a change
-
-- `cargo test` passes (and `cargo fmt` is clean).
-- Run the affected level (`cargo run -- --level ...`) or `--test-level`
-  when gameplay, assets, or UI changed.
-- If you changed a skill, confirm the separated skill file, README, and
-  tests still match the code (see the checklist above).
+- Rust: stable toolchain (`rust-toolchain.toml`), `rust-version = "1.97.1"` in `Cargo.toml`. On Linux, install Bevy's native deps first (see README).
+- `--level` and `--test-level` are mutually exclusive (the binary exits with code 2 if both are given).
+- For standalone builds, put `assets/` next to the executable or set `BEVY_ASSET_ROOT` to the directory containing `assets/`.
+- Lint/format config lives in `Cargo.toml` (`[lints.rust]`/`[lints.clippy]`), `clippy.toml`, and `rustfmt.toml`. The clippy groups are deny-level with narrowly-scoped, commented allows — fix warnings or add a justified allow following that pattern rather than loosening the config.

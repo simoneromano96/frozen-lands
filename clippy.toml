@@ -1,0 +1,5 @@
+# Bevy systems routinely take more arguments than clippy's default limit of 7.
+too-many-arguments-threshold = 16
+
+# Bevy queries and system parameter tuples are inherently verbose.
+type-complexity-threshold = 1000

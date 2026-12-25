@@ -2,7 +2,7 @@ use bevy::prelude::*;
 
 use crate::player::{CombatState, Player};
 
-use super::{AbilityBar, HOTBAR_LABELS, HOTBAR_SLOTS};
+use super::{AbilityBar, HOTBAR_LABELS};
 
 #[derive(Component)]
 pub(super) struct AbilityStatusText;
@@ -58,7 +58,7 @@ pub(super) fn setup_hotbar_ui(mut commands: Commands) {
                 ..default()
             })
             .with_children(|row| {
-                for idx in 0..HOTBAR_SLOTS {
+                for (idx, label) in HOTBAR_LABELS.iter().enumerate() {
                     row.spawn((
                         AbilitySlotBox(idx),
                         Node {
@@ -77,7 +77,7 @@ pub(super) fn setup_hotbar_ui(mut commands: Commands) {
                     ))
                     .with_children(|slot| {
                         slot.spawn((
-                            Text::new(HOTBAR_LABELS[idx]),
+                            Text::new(*label),
                             TextFont::from_font_size(10.0),
                             TextColor(Color::srgb(0.76, 0.86, 0.98)),
                         ));
@@ -109,7 +109,7 @@ pub(super) fn update_hotbar_ui(
         Ok(c) if c.is_parrying() => "PARRYING!".to_string(),
         Ok(c) if !c.parry_cooldown.is_finished() => {
             format!("PARRY {:.1}s", c.parry_cooldown.remaining_secs())
-        }
+        },
         _ => "PARRY READY".to_string(),
     };
     let status = format!(
@@ -127,24 +127,23 @@ pub(super) fn update_hotbar_ui(
             Some(slot) if slot.is_ready() && bar.mana >= slot.ability.mana_cost() => {
                 *border = BorderColor::all(slot.ability.accent_color());
                 *bg = BackgroundColor(Color::srgba(0.10, 0.15, 0.24, 0.92));
-            }
+            },
             Some(_) => {
                 *border = BorderColor::all(Color::srgba(0.45, 0.50, 0.58, 0.52));
                 *bg = BackgroundColor(Color::srgba(0.06, 0.08, 0.12, 0.86));
-            }
+            },
             None => {
                 *border = BorderColor::all(Color::srgba(0.32, 0.38, 0.48, 0.36));
                 *bg = BackgroundColor(Color::srgba(0.05, 0.07, 0.12, 0.72));
-            }
+            },
         }
     }
 
     for (label_id, mut text, mut color) in &mut slot_labels {
         let (next_text, next_color) = match &bar.slots[label_id.0] {
-            Some(slot) if !slot.is_ready() => (
-                format!("{:.1}s", slot.cooldown.remaining_secs()),
-                Color::srgb(0.96, 0.78, 0.42),
-            ),
+            Some(slot) if !slot.is_ready() => {
+                (format!("{:.1}s", slot.cooldown.remaining_secs()), Color::srgb(0.96, 0.78, 0.42))
+            },
             Some(slot) => (
                 slot.ability.short_name().to_string(),
                 if bar.mana >= slot.ability.mana_cost() {

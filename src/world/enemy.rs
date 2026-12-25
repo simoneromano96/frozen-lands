@@ -52,13 +52,7 @@ impl Enemy {
 }
 
 pub(super) fn wolf_layout(layouts: &mut Assets<TextureAtlasLayout>) -> Handle<TextureAtlasLayout> {
-    layouts.add(TextureAtlasLayout::from_grid(
-        UVec2::splat(512),
-        3,
-        4,
-        None,
-        None,
-    ))
+    layouts.add(TextureAtlasLayout::from_grid(UVec2::splat(512), 3, 4, None, None))
 }
 
 pub(super) fn spawn_wolf(
@@ -165,9 +159,7 @@ pub(super) fn update_enemies(
         } else {
             enemy.attack_timer.tick(time.delta());
             if enemy.attack_timer.just_finished() {
-                let parried = combat_opt
-                    .as_mut()
-                    .is_some_and(|combat| combat.is_parrying());
+                let parried = combat_opt.as_mut().is_some_and(|combat| combat.is_parrying());
                 if parried {
                     if let Some(combat) = combat_opt.as_mut() {
                         combat.parry_timer = None;
@@ -180,11 +172,7 @@ pub(super) fn update_enemies(
                     let mid = (player_transform.translation.truncate()
                         + transform.translation.truncate())
                         * 0.5;
-                    spawn_hit_effect(
-                        &mut commands,
-                        mid,
-                        Color::srgba(1.0, 0.90, 0.42, 1.0),
-                    );
+                    spawn_hit_effect(&mut commands, mid, Color::srgba(1.0, 0.90, 0.42, 1.0));
                     if let Some(ui) = ui_state.as_mut() {
                         ui.show_notification("Parried! Enemy staggered!");
                     }

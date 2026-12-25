@@ -120,10 +120,7 @@ impl QuestJournal {
         if matches!(self.statuses.get(quest_id), Some(QuestStatus::Available)) {
             self.statuses.insert(
                 quest_id.to_string(),
-                QuestStatus::Active {
-                    progress: 0,
-                    target: def.objective.target(),
-                },
+                QuestStatus::Active { progress: 0, target: def.objective.target() },
             );
         }
     }
@@ -133,8 +130,7 @@ impl QuestJournal {
             return Vec::new();
         };
         if matches!(self.statuses.get(quest_id), Some(QuestStatus::ReadyToTurnIn)) {
-            self.statuses
-                .insert(quest_id.to_string(), QuestStatus::Completed);
+            self.statuses.insert(quest_id.to_string(), QuestStatus::Completed);
             return def.rewards.clone();
         }
         Vec::new()
@@ -334,14 +330,11 @@ pub(crate) fn interact_with_npcs(
                         {
                             ui.show_notification(format!("Quest Accepted: {}", def.title));
                         }
-                    }
+                    },
                     DialogAction::CompleteQuest(id) => {
                         let rewards = journal.complete_quest(&id);
-                        let title = journal
-                            .definitions
-                            .get(&id)
-                            .map(|d| d.title.clone())
-                            .unwrap_or(id);
+                        let title =
+                            journal.definitions.get(&id).map(|d| d.title.clone()).unwrap_or(id);
                         if let Ok((_, _, mut inv)) = players.single_mut() {
                             let added = inv.loot_items(&rewards, &registry);
                             if let Some(ui) = ui_state.as_mut() {
@@ -359,8 +352,8 @@ pub(crate) fn interact_with_npcs(
                                 }
                             }
                         }
-                    }
-                    DialogAction::None => {}
+                    },
+                    DialogAction::None => {},
                 }
             }
         }
@@ -403,10 +396,7 @@ pub(crate) fn interact_with_npcs(
         .iter()
         .find(|id| {
             matches!(journal.statuses.get(*id), Some(QuestStatus::ReadyToTurnIn))
-                && journal
-                    .definitions
-                    .get(*id)
-                    .is_some_and(|d| d.resolved_turn_in_npc() == npc.id)
+                && journal.definitions.get(*id).is_some_and(|d| d.resolved_turn_in_npc() == npc.id)
         })
         .cloned();
     if let Some(id) = turn_in_id {
@@ -471,17 +461,11 @@ pub(crate) fn interact_with_npcs(
 
     // 4. Fallback cozy greeting
     let lines = if npc.greeting.is_empty() {
-        vec![DialogLine {
-            speaker: npc.name.clone(),
-            text: "Stay warm out there, Cassian.".into(),
-        }]
+        vec![DialogLine { speaker: npc.name.clone(), text: "Stay warm out there, Cassian.".into() }]
     } else {
         npc.greeting
             .iter()
-            .map(|text| DialogLine {
-                speaker: npc.name.clone(),
-                text: text.clone(),
-            })
+            .map(|text| DialogLine { speaker: npc.name.clone(), text: text.clone() })
             .collect()
     };
     commands.insert_resource(ActiveDialog {
@@ -504,7 +488,7 @@ fn update_npc_quest_markers(
                 }
                 color.0 = c;
                 *vis = Visibility::Inherited;
-            }
+            },
             None => *vis = Visibility::Hidden,
         }
     }
@@ -556,34 +540,22 @@ mod tests {
                 speaker: "Freya".into(),
                 text: "Well fought, Cassian.".into(),
             }],
-            rewards: vec![
-                ItemId::new("ember_claymore"),
-                ItemId::new("crimson_bearcloak"),
-            ],
+            rewards: vec![ItemId::new("ember_claymore"), ItemId::new("crimson_bearcloak")],
         }]);
 
         assert!(journal.marker_for_npc("freya").is_some_and(|(g, _)| g == "!"));
         journal.accept_quest("wolves");
         assert_eq!(
             journal.statuses.get("wolves"),
-            Some(&QuestStatus::Active {
-                progress: 0,
-                target: 2
-            })
+            Some(&QuestStatus::Active { progress: 0, target: 2 })
         );
         journal.on_wolf_defeated();
         assert_eq!(
             journal.statuses.get("wolves"),
-            Some(&QuestStatus::Active {
-                progress: 1,
-                target: 2
-            })
+            Some(&QuestStatus::Active { progress: 1, target: 2 })
         );
         journal.on_wolf_defeated();
-        assert_eq!(
-            journal.statuses.get("wolves"),
-            Some(&QuestStatus::ReadyToTurnIn)
-        );
+        assert_eq!(journal.statuses.get("wolves"), Some(&QuestStatus::ReadyToTurnIn));
         assert!(journal.marker_for_npc("freya").is_some_and(|(g, _)| g == "?"));
 
         let rewards = journal.complete_quest("wolves");

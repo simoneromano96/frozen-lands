@@ -1,9 +1,7 @@
 mod catalog;
 pub(crate) mod ui;
 
-pub use catalog::{
-    ItemCatalog, ItemCatalogLoader, ItemDefinition, ItemId, ItemRegistry,
-};
+pub use catalog::{ItemCatalog, ItemCatalogLoader, ItemDefinition, ItemId, ItemRegistry, ItemRole};
 
 use std::collections::HashMap;
 
@@ -167,7 +165,7 @@ impl EquippedHands {
         match &self.main_hand {
             Some(item) if registry.handedness(item) == Some(Handedness::TwoHanded) => {
                 Some(item.clone())
-            }
+            },
             _ => None,
         }
     }
@@ -177,19 +175,19 @@ impl EquippedHands {
             Some(Handedness::TwoHanded) => {
                 self.main_hand = Some(item);
                 self.off_hand = None;
-            }
+            },
             Some(Handedness::MainHand) => {
                 self.main_hand = Some(item);
-            }
+            },
             Some(Handedness::OffHand) => {
                 if self.is_off_hand_occupied_by_two_handed(registry).is_some() {
                     self.main_hand = None;
                 }
                 self.off_hand = Some(item);
-            }
+            },
             None => {
                 warn!("Cannot equip unknown hand item '{}'", item.as_str());
-            }
+            },
         }
     }
 
@@ -202,7 +200,7 @@ impl EquippedHands {
                 } else {
                     self.off_hand.take()
                 }
-            }
+            },
         }
     }
 
@@ -248,9 +246,7 @@ impl EquippedClothing {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (ClothingSlot, Option<ItemId>)> + '_ {
-        ClothingSlot::ALL
-            .into_iter()
-            .map(move |slot| (slot, self.get(slot)))
+        ClothingSlot::ALL.into_iter().map(move |slot| (slot, self.get(slot)))
     }
 }
 
@@ -263,10 +259,7 @@ pub struct Inventory {
 
 impl Default for Inventory {
     fn default() -> Self {
-        Self::starter(
-            &GameLevel::Ron("levels/intro.ron".into()),
-            &ItemRegistry::load_default(),
-        )
+        Self::starter(&GameLevel::Ron("levels/intro.ron".into()), &ItemRegistry::load_default())
     }
 }
 
@@ -322,12 +315,12 @@ impl Inventory {
                         {
                             self.equipped_hands.equip(item.clone(), registry);
                         }
-                    }
+                    },
                     Some(Handedness::MainHand) => {
                         if self.equipped_hands.main_hand.is_none() {
                             self.equipped_hands.equip(item.clone(), registry);
                         }
-                    }
+                    },
                     Some(Handedness::OffHand) => {
                         if self.equipped_hands.off_hand.is_none()
                             && self
@@ -337,14 +330,14 @@ impl Inventory {
                         {
                             self.equipped_hands.equip(item.clone(), registry);
                         }
-                    }
+                    },
                     None => {
                         if let Some(slot) = registry.clothing_slot(item) {
                             if self.equipped_clothing.get(slot).is_none() {
                                 self.equipped_clothing.set(slot, Some(item.clone()));
                             }
                         }
-                    }
+                    },
                 }
             }
         }
@@ -394,12 +387,8 @@ impl Inventory {
     }
 
     pub fn cycle_weapon(&mut self, registry: &ItemRegistry) -> Option<ItemId> {
-        let weapons: Vec<ItemId> = self
-            .items
-            .iter()
-            .filter(|item| registry.is_weapon(item))
-            .cloned()
-            .collect();
+        let weapons: Vec<ItemId> =
+            self.items.iter().filter(|item| registry.is_weapon(item)).cloned().collect();
         if weapons.is_empty() {
             return None;
         }
@@ -407,7 +396,7 @@ impl Inventory {
             Some(current) => {
                 let idx = weapons.iter().position(|w| w == current).unwrap_or(0);
                 weapons[(idx + 1) % weapons.len()].clone()
-            }
+            },
             None => weapons[0].clone(),
         };
         self.equipped_hands.equip(next.clone(), registry);
@@ -415,23 +404,22 @@ impl Inventory {
     }
 
     pub fn effective_weapon_stats(&self, registry: &ItemRegistry) -> (Option<ItemId>, WeaponStats) {
-        let reach_bonus = self.equipped_hands.off_hand.as_ref().map_or(0.0, |id| {
-            registry
-                .get(id)
-                .map(ItemDefinition::reach_bonus)
-                .unwrap_or(0.0)
-        });
+        let reach_bonus = self
+            .equipped_hands
+            .off_hand
+            .as_ref()
+            .map_or(0.0, |id| registry.get(id).map(ItemDefinition::reach_bonus).unwrap_or(0.0));
         match &self.equipped_hands.main_hand {
             Some(item) => {
                 let mut stats = registry.weapon_stats(item);
                 stats.range += reach_bonus;
                 (Some(item.clone()), stats)
-            }
+            },
             None => {
                 let mut stats = WeaponStats::unarmed();
                 stats.range += reach_bonus;
                 (None, stats)
-            }
+            },
         }
     }
 
@@ -495,7 +483,7 @@ impl Inventory {
                     } else {
                         ("Empty (Off Hand)".to_string(), ItemAttributes::default())
                     }
-                }
+                },
                 Some(Handedness::TwoHanded) => match (
                     self.equipped_hands.main_hand.as_ref(),
                     self.equipped_hands.off_hand.as_ref(),
@@ -512,20 +500,27 @@ impl Inventory {
             }
         };
 
-        let (damage_delta, range_delta, arc_delta, swing_delta, armor_delta, warmth_delta, reach_bonus_delta) =
-            if is_equipped {
-                (0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0)
-            } else {
-                (
-                    item_attrs.damage - baseline.damage,
-                    item_attrs.range - baseline.range,
-                    item_attrs.swing_arc - baseline.swing_arc,
-                    item_attrs.swing_duration - baseline.swing_duration,
-                    item_attrs.armor - baseline.armor,
-                    item_attrs.warmth - baseline.warmth,
-                    item_attrs.reach_bonus - baseline.reach_bonus,
-                )
-            };
+        let (
+            damage_delta,
+            range_delta,
+            arc_delta,
+            swing_delta,
+            armor_delta,
+            warmth_delta,
+            reach_bonus_delta,
+        ) = if is_equipped {
+            (0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0)
+        } else {
+            (
+                item_attrs.damage - baseline.damage,
+                item_attrs.range - baseline.range,
+                item_attrs.swing_arc - baseline.swing_arc,
+                item_attrs.swing_duration - baseline.swing_duration,
+                item_attrs.armor - baseline.armor,
+                item_attrs.warmth - baseline.warmth,
+                item_attrs.reach_bonus - baseline.reach_bonus,
+            )
+        };
 
         ItemComparison {
             item_attrs,
@@ -662,11 +657,8 @@ pub(crate) fn interact_with_chests(
         if added.is_empty() {
             ui_state.show_notification(format!("Opened {} (already owned)", chest.label));
         } else {
-            let summary = added
-                .iter()
-                .map(|item| registry.name(item))
-                .collect::<Vec<_>>()
-                .join(", ");
+            let summary =
+                added.iter().map(|item| registry.name(item)).collect::<Vec<_>>().join(", ");
             ui_state.show_notification(format!("Looted {}: {summary}", chest.label));
         }
     }
@@ -725,11 +717,7 @@ pub(crate) fn inventory_input(
                 let was_equipped = inventory.is_equipped(&item, &registry);
                 inventory.toggle_equip(&item, &registry);
                 ui_state.selected_index = idx;
-                let verb = if was_equipped {
-                    "Unequipped"
-                } else {
-                    "Equipped"
-                };
+                let verb = if was_equipped { "Unequipped" } else { "Equipped" };
                 ui_state.show_notification(format!("{verb} {}", registry.name(&item)));
             }
         }
@@ -746,11 +734,7 @@ pub(crate) fn inventory_input(
         let item = inventory.items[ui_state.selected_index].clone();
         let was_equipped = inventory.is_equipped(&item, &registry);
         inventory.toggle_equip(&item, &registry);
-        let verb = if was_equipped {
-            "Unequipped"
-        } else {
-            "Equipped"
-        };
+        let verb = if was_equipped { "Unequipped" } else { "Equipped" };
         ui_state.show_notification(format!("{verb} {}", registry.name(&item)));
     }
 }
@@ -786,6 +770,7 @@ impl Plugin for InventoryPlugin {
                     ui::update_hud_and_prompt,
                     ui::update_paper_doll,
                     ui::update_bag_and_preview,
+                    ui::update_preview_popover_position,
                 )
                     .chain()
                     .after(inventory_input),
@@ -830,10 +815,7 @@ mod tests {
         assert_eq!(inv.equipped_hands.main_hand, Some(id("frostbrand")));
         assert_eq!(inv.equipped_hands.off_hand, Some(id("nordic_oak_shield")));
         assert_eq!(inv.equipped_clothing.mid_layer, Some(id("chainmail_hauberk")));
-        assert_eq!(
-            inv.equipped_clothing.outer_layer,
-            Some(id("frostfur_parka"))
-        );
+        assert_eq!(inv.equipped_clothing.outer_layer, Some(id("frostfur_parka")));
         assert_eq!(inv.equipped_clothing.gloves, Some(id("fur_mittens")));
         assert_eq!(inv.equipped_clothing.helmet, Some(id("frost_scarf")));
     }
@@ -843,12 +825,7 @@ mod tests {
         let reg = ItemRegistry::load_default();
         let mut inv = Inventory::starter(&GameLevel::Test, &reg);
         inv.loot_items(
-            &[
-                id("frostbrand"),
-                id("nordic_oak_shield"),
-                id("ember_claymore"),
-                id("frost_lantern"),
-            ],
+            &[id("frostbrand"), id("nordic_oak_shield"), id("ember_claymore"), id("frost_lantern")],
             &reg,
         );
         assert_eq!(inv.equipped_hands.main_hand, Some(id("frostbrand")));
@@ -880,11 +857,7 @@ mod tests {
         let reg = ItemRegistry::load_default();
         let mut inv = Inventory::starter(&GameLevel::Ron("levels/intro.ron".into()), &reg);
         inv.loot_items(
-            &[
-                id("nordic_oak_shield"),
-                id("ember_claymore"),
-                id("crimson_bearcloak"),
-            ],
+            &[id("nordic_oak_shield"), id("ember_claymore"), id("crimson_bearcloak")],
             &reg,
         );
 
@@ -963,22 +936,14 @@ mod tests {
             ))
             .id();
 
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyE);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyE);
         app.update();
         assert!(!app.world().get::<Chest>(weapons_chest).unwrap().opened);
 
-        app.world_mut()
-            .get_mut::<Transform>(player)
-            .unwrap()
-            .translation = Vec3::new(150.0, 0.0, 2.0);
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .reset_all();
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyE);
+        app.world_mut().get_mut::<Transform>(player).unwrap().translation =
+            Vec3::new(150.0, 0.0, 2.0);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyE);
         app.update();
 
         assert!(app.world().get::<Chest>(weapons_chest).unwrap().opened);
@@ -986,12 +951,8 @@ mod tests {
         assert_eq!(inv.equipped_hands.main_hand, Some(id("frostbrand")));
         let count = inv.items.len();
 
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .reset_all();
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyE);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyE);
         app.update();
         assert_eq!(app.world().get::<Inventory>(player).unwrap().items.len(), count);
     }
@@ -1028,12 +989,9 @@ mod tests {
         assert_eq!(initial_rows.len(), 3);
 
         // Notification tick + hover change must NOT rebuild row entities
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(500));
-        app.world_mut()
-            .resource_mut::<InventoryUiState>()
-            .hovered_item = Some(id("woolen_trousers"));
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(500));
+        app.world_mut().resource_mut::<InventoryUiState>().hovered_item =
+            Some(id("woolen_trousers"));
         app.update();
         let after_rows: Vec<Entity> = {
             let world = app.world_mut();
@@ -1043,9 +1001,7 @@ mod tests {
         assert_eq!(after_rows, initial_rows);
 
         // Changing selection rebuilds rows cleanly
-        app.world_mut()
-            .resource_mut::<InventoryUiState>()
-            .selected_index = 1;
+        app.world_mut().resource_mut::<InventoryUiState>().selected_index = 1;
         app.update();
         let after_select: Vec<Entity> = {
             let world = app.world_mut();
@@ -1088,10 +1044,8 @@ mod tests {
                 ),
             ],
         )"#;
-        let catalog = super::catalog::parse_item_catalog(pack_ron.as_bytes()).unwrap();
-        app.world_mut()
-            .resource_mut::<ItemRegistry>()
-            .merge_catalog(&catalog);
+        let catalog = catalog::parse_item_catalog(pack_ron.as_bytes()).unwrap();
+        app.world_mut().resource_mut::<ItemRegistry>().merge_catalog(&catalog);
         app.update();
 
         let icons = app.world().resource::<ItemIcons>();
@@ -1102,18 +1056,12 @@ mod tests {
     #[test]
     fn all_reworked_png_assets_exist_with_expected_dimensions() {
         fn read_png_dims(rel_path: &str) -> (u32, u32) {
-            let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("assets")
-                .join(rel_path);
+            let full =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(rel_path);
             let bytes = std::fs::read(&full)
                 .unwrap_or_else(|err| panic!("missing asset {}: {err}", full.display()));
             assert!(bytes.len() >= 24, "truncated PNG: {}", full.display());
-            assert_eq!(
-                &bytes[0..8],
-                b"\x89PNG\r\n\x1a\n",
-                "bad PNG sig: {}",
-                full.display()
-            );
+            assert_eq!(&bytes[0..8], b"\x89PNG\r\n\x1a\n", "bad PNG sig: {}", full.display());
             let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
             let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
             (width, height)
@@ -1121,7 +1069,7 @@ mod tests {
 
         assert_eq!(read_png_dims("tiles/frostland_exterior.png"), (1024, 1024));
         assert_eq!(read_png_dims("tiles/viking_interior.png"), (1024, 1024));
-        assert_eq!(read_png_dims("player/spritesheet.png"), (4608, 1024));
+        assert_eq!(read_png_dims("player/spritesheet.png"), (4608, 2048));
         assert_eq!(read_png_dims("player/sword.png"), (512, 512));
         assert_eq!(read_png_dims("enemies/frost_wolf.png"), (1536, 2048));
 
@@ -1130,7 +1078,7 @@ mod tests {
             let def = reg.get(item).unwrap();
             assert_eq!(read_png_dims(&def.icon), (512, 512));
             if let Some(sheet) = def.sheet_path() {
-                assert_eq!(read_png_dims(sheet), (4608, 1024));
+                assert_eq!(read_png_dims(sheet), (4608, 2048));
             }
         }
         for npc in [
