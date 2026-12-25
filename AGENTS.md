@@ -31,6 +31,16 @@
 
 ## 3. Decision & Change Log (newest first — add new entries directly below this line)
 
+### 2026-12-25 — Merge PR #3 (separate skills from AGENTS.md)
+
+- **Task**: Merge open PR #3 (`arena/e5cb94f8-frozen-lands`: lean `AGENTS.md` + separated skill files) into `master` on user request.
+- **Decisions**
+  - Merged via GitHub merge commit (`73f6e47`), keeping the PR's two commits; fast-forwarded local `master` to match `origin/master`.
+  - Ran the verification requested in the PR body before merging; no code conflicts or changes introduced.
+- **Files changed**: none beyond the merged PR (`.agents/skills/frozen-lands-abilities/SKILL.md`, `.agents/skills/rust-skills/SKILL.md`, `AGENTS.md`); this log entry.
+- **Verification**: `cargo test` → 44 passed, 0 failed; `cargo clippy --all-targets -- -D warnings` clean; PR merge state `CLEAN`/`MERGEABLE`.
+- **Caveats / follow-ups**: None.
+
 ### 2026-12-25 — Align branch with updated master; separate the Rust-skills set from AGENTS.md
 
 - **Task**: This branch (PR #3) diverged before `master` had an `AGENTS.md`; master then added a 518-line `AGENTS.md` (Frozen Lands rules/snapshot/decision log on top, the Rust-skills index embedded below it) plus code, asset, and tooling changes. Align the branch with master and fix `AGENTS.md` so the skill set is separated, per the original request, without losing master's rules or history.
