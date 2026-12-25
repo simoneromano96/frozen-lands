@@ -14,10 +14,19 @@ use crate::{
 
 pub const MAX_WARM_SPOTS: usize = 8;
 
+/// Strength of the full-screen cold layer (glacial veil + drifting mist).
+const COLD_VEIL_STRENGTH: f32 = 1.0;
+/// Density multiplier for wind-driven snow streaks and flakes.
+const SNOW_DENSITY: f32 = 1.0;
+/// Base travel angle of the blizzard wind in radians (down-and-right).
+const WIND_BASE_ANGLE: f32 = -0.42;
+
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct FrostUniforms {
     /// x = time, y = intensity (0..=1), z = aspect (w/h), w = warm_count
     pub params: Vec4,
+    /// x = cold veil strength, y = snow density, z = wind angle (rad), w = wind speed
+    pub extras: Vec4,
     /// xy = screen UV (0..1), z = radius (aspect-corrected UV), w = melt strength (0..1)
     pub warm_spots: [Vec4; MAX_WARM_SPOTS],
 }
@@ -112,6 +121,7 @@ fn spawn_frost_overlay(
     let material = materials.add(FrostOverlayMaterial {
         uniforms: FrostUniforms {
             params: Vec4::new(0.0, 1.0, 16.0 / 9.0, 0.0),
+            extras: Vec4::new(COLD_VEIL_STRENGTH, SNOW_DENSITY, WIND_BASE_ANGLE, 1.0),
             warm_spots: [Vec4::ZERO; MAX_WARM_SPOTS],
         },
     });
@@ -220,8 +230,14 @@ fn update_frost_overlay(
         }
     }
 
+    // Blizzard wind slowly swings and gusts over time (the shader adds spatial gusts)
+    let elapsed = time.elapsed_secs();
+    let wind_angle = WIND_BASE_ANGLE + 0.12 * (elapsed * 0.045).sin();
+    let wind_speed = 1.0 + 0.3 * (elapsed * 0.031 + 2.0).sin();
+
     let uniforms = FrostUniforms {
-        params: Vec4::new(time.elapsed_secs(), zone.intensity, aspect, count as f32),
+        params: Vec4::new(elapsed, zone.intensity, aspect, count as f32),
+        extras: Vec4::new(COLD_VEIL_STRENGTH, SNOW_DENSITY, wind_angle, wind_speed),
         warm_spots: spots,
     };
 
@@ -267,5 +283,26 @@ mod tests {
         assert!((zone.intensity - 0.64).abs() < 1e-4);
         zone.step_toward_target(1.0);
         assert_eq!(zone.intensity, 1.0);
+    }
+
+    #[test]
+    fn frost_uniforms_carry_cold_layer_and_wind_tuning() {
+        let elapsed = 12.5_f32;
+        let wind_angle = WIND_BASE_ANGLE + 0.12 * (elapsed * 0.045).sin();
+        let wind_speed = 1.0 + 0.3 * (elapsed * 0.031 + 2.0).sin();
+        let uniforms = FrostUniforms {
+            params: Vec4::new(elapsed, 1.0, 16.0 / 9.0, 2.0),
+            extras: Vec4::new(COLD_VEIL_STRENGTH, SNOW_DENSITY, wind_angle, wind_speed),
+            warm_spots: [Vec4::ZERO; MAX_WARM_SPOTS],
+        };
+
+        // Cold layer and snow are on by default
+        assert!((uniforms.extras.x - 1.0).abs() < 1e-6);
+        assert!((uniforms.extras.y - 1.0).abs() < 1e-6);
+        // Wind blows down-and-right and swings only mildly around its base angle
+        assert!(uniforms.extras.z < 0.0);
+        assert!((uniforms.extras.z - WIND_BASE_ANGLE).abs() <= 0.13);
+        // Wind speed stays inside its gust envelope
+        assert!((0.7..=1.3).contains(&uniforms.extras.w));
     }
 }
