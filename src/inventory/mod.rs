@@ -2,7 +2,7 @@ mod catalog;
 pub(crate) mod ui;
 
 pub use catalog::{
-    ItemCatalog, ItemCatalogLoader, ItemDefinition, ItemId, ItemRegistry,
+    ItemCatalog, ItemCatalogLoader, ItemDefinition, ItemId, ItemRegistry, ItemRole,
 };
 
 use std::collections::HashMap;
@@ -786,6 +786,7 @@ impl Plugin for InventoryPlugin {
                     ui::update_hud_and_prompt,
                     ui::update_paper_doll,
                     ui::update_bag_and_preview,
+                    ui::update_preview_popover_position,
                 )
                     .chain()
                     .after(inventory_input),
@@ -1121,7 +1122,7 @@ mod tests {
 
         assert_eq!(read_png_dims("tiles/frostland_exterior.png"), (1024, 1024));
         assert_eq!(read_png_dims("tiles/viking_interior.png"), (1024, 1024));
-        assert_eq!(read_png_dims("player/spritesheet.png"), (4608, 1024));
+        assert_eq!(read_png_dims("player/spritesheet.png"), (4608, 2048));
         assert_eq!(read_png_dims("player/sword.png"), (512, 512));
         assert_eq!(read_png_dims("enemies/frost_wolf.png"), (1536, 2048));
 
@@ -1130,7 +1131,7 @@ mod tests {
             let def = reg.get(item).unwrap();
             assert_eq!(read_png_dims(&def.icon), (512, 512));
             if let Some(sheet) = def.sheet_path() {
-                assert_eq!(read_png_dims(sheet), (4608, 1024));
+                assert_eq!(read_png_dims(sheet), (4608, 2048));
             }
         }
         for npc in [

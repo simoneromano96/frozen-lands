@@ -1,4 +1,9 @@
-use bevy::prelude::*;
+use bevy::{
+    picking::Pickable,
+    prelude::*,
+    ui_widgets::{ControlOrientation, ScrollArea, Scrollbar, ScrollbarThumb},
+    window::PrimaryWindow,
+};
 
 use crate::{
     player::{HeroVisualAssets, Player},
@@ -45,6 +50,9 @@ pub(super) struct SlotValueText(EquipSlotId);
 
 #[derive(Component)]
 pub(super) struct ItemListContainer;
+
+#[derive(Component)]
+pub(super) struct PreviewPopoverUi;
 
 #[derive(Component)]
 pub(super) struct PreviewCardIcon;
@@ -412,35 +420,41 @@ pub(super) fn setup_ui(mut commands: Commands) {
                 });
             });
 
-            // RIGHT PANEL: Scrollable Owned Bag + Hover Preview & Attribute Diff Card
-            cols.spawn(Node {
-                flex_grow: 1.0,
-                flex_direction: FlexDirection::Column,
-                row_gap: px(10),
-                overflow: Overflow::clip(),
-                ..default()
-            })
-            .with_children(|right| {
-                // Bag list
-                right
+            // RIGHT PANEL: Scrollable Owned Bag
+            cols.spawn((
+                Node {
+                    flex_grow: 1.0,
+                    min_width: px(0),
+                    flex_direction: FlexDirection::Row,
+                    column_gap: px(8),
+                    padding: UiRect::all(px(10)),
+                    border: UiRect::all(px(1)),
+                    border_radius: BorderRadius::all(px(8)),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                BorderColor::all(Color::srgba(0.45, 0.62, 0.78, 0.45)),
+                BackgroundColor(Color::srgba(0.09, 0.12, 0.20, 0.88)),
+            ))
+            .with_children(|bag_frame| {
+                let scroll_area = bag_frame
                     .spawn((
                         Node {
                             flex_grow: 1.0,
-                            flex_basis: percent(60),
+                            min_width: px(0),
                             flex_direction: FlexDirection::Column,
-                            padding: UiRect::all(px(10)),
                             row_gap: px(6),
-                            border: UiRect::all(px(1)),
-                            border_radius: BorderRadius::all(px(8)),
                             overflow: Overflow::scroll_y(),
                             ..default()
                         },
-                        BorderColor::all(Color::srgba(0.45, 0.62, 0.78, 0.45)),
-                        BackgroundColor(Color::srgba(0.09, 0.12, 0.20, 0.88)),
+                        ScrollArea,
+                        ScrollPosition::default(),
                     ))
                     .with_children(|bag| {
                         bag.spawn((
-                            Text::new("OWNED GEAR (Hover to Compare, Click/Enter/1–9 to Equip)"),
+                            Text::new(
+                                "OWNED GEAR (Hover to Compare, Click/Enter/1–9 to Equip)",
+                            ),
                             TextFont::from_font_size(14.0),
                             TextColor(Color::srgb(0.68, 0.88, 1.0)),
                         ));
@@ -452,81 +466,125 @@ pub(super) fn setup_ui(mut commands: Commands) {
                                 ..default()
                             },
                         ));
-                    });
+                    })
+                    .id();
 
-                // Hover Preview & Diff Card
-                right
+                bag_frame
                     .spawn((
                         Node {
-                            flex_basis: percent(40),
-                            min_height: px(165),
-                            flex_direction: FlexDirection::Column,
-                            padding: UiRect::all(px(12)),
-                            row_gap: px(6),
-                            border: UiRect::all(px(1)),
-                            border_radius: BorderRadius::all(px(8)),
+                            width: px(10),
+                            flex_shrink: 0.0,
+                            border_radius: BorderRadius::all(px(5)),
                             ..default()
                         },
-                        BorderColor::all(Color::srgba(0.95, 0.78, 0.42, 0.62)),
-                        BackgroundColor(Color::srgba(0.11, 0.14, 0.22, 0.94)),
+                        Scrollbar {
+                            orientation: ControlOrientation::Vertical,
+                            target: scroll_area,
+                            min_thumb_length: 24.0,
+                        },
+                        BackgroundColor(Color::srgba(0.16, 0.22, 0.32, 0.75)),
                     ))
-                    .with_children(|card| {
-                        card.spawn(Node {
-                            flex_direction: FlexDirection::Row,
-                            align_items: AlignItems::Center,
-                            column_gap: px(10),
-                            ..default()
-                        })
-                        .with_children(|hdr| {
-                            hdr.spawn((
-                                PreviewCardIcon,
-                                ImageNode::default(),
-                                Node {
-                                    width: px(48),
-                                    height: px(48),
-                                    flex_shrink: 0.0,
-                                    ..default()
-                                },
-                                Visibility::Hidden,
-                            ));
-                            hdr.spawn(Node {
-                                flex_direction: FlexDirection::Column,
-                                row_gap: px(2),
-                                ..default()
-                            })
-                            .with_children(|titles| {
-                                titles.spawn((
-                                    PreviewCardTitle,
-                                    Text::new("Hover an item to inspect"),
-                                    TextFont::from_font_size(16.0),
-                                    TextColor(Color::srgb(1.0, 0.90, 0.62)),
-                                ));
-                                titles.spawn((
-                                    PreviewCardMeta,
-                                    Text::new(""),
-                                    TextFont::from_font_size(12.0),
-                                    TextColor(Color::srgb(0.72, 0.86, 0.98)),
-                                ));
-                            });
-                        });
-                        card.spawn((
-                            PreviewCardDesc,
-                            Text::new(""),
-                            TextFont::from_font_size(12.0),
-                            TextColor(Color::srgb(0.84, 0.88, 0.94)),
-                        ));
-                        card.spawn((
-                            PreviewDiffContainer,
-                            Node {
-                                flex_direction: FlexDirection::Column,
-                                row_gap: px(2),
-                                ..default()
+                    .with_children(|track| {
+                        track.spawn((
+                            ScrollbarThumb {
+                                border_radius: BorderRadius::all(px(5)),
+                                border: px(1).all(),
                             },
+                            BorderColor::all(Color::srgba(0.62, 0.82, 0.98, 0.55)),
+                            BackgroundColor(Color::srgba(0.48, 0.68, 0.88, 0.85)),
                         ));
                     });
             });
         });
     });
+
+    // Hover Item Preview Popover (positioned near the cursor)
+    commands
+        .spawn((
+            PreviewPopoverUi,
+            Pickable::IGNORE,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                top: px(0),
+                width: px(360),
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::all(px(12)),
+                row_gap: px(6),
+                border: UiRect::all(px(1)),
+                border_radius: BorderRadius::all(px(8)),
+                ..default()
+            },
+            BorderColor::all(Color::srgba(0.95, 0.78, 0.42, 0.75)),
+            BackgroundColor(Color::srgba(0.11, 0.14, 0.22, 0.97)),
+            GlobalZIndex(20),
+            Visibility::Hidden,
+        ))
+        .with_children(|card| {
+            card.spawn((
+                Pickable::IGNORE,
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(10),
+                    ..default()
+                },
+            ))
+            .with_children(|hdr| {
+                hdr.spawn((
+                    PreviewCardIcon,
+                    Pickable::IGNORE,
+                    ImageNode::default(),
+                    Node {
+                        width: px(48),
+                        height: px(48),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    Visibility::Hidden,
+                ));
+                hdr.spawn((
+                    Pickable::IGNORE,
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(2),
+                        ..default()
+                    },
+                ))
+                .with_children(|titles| {
+                    titles.spawn((
+                        PreviewCardTitle,
+                        Pickable::IGNORE,
+                        Text::new(""),
+                        TextFont::from_font_size(16.0),
+                        TextColor(Color::srgb(1.0, 0.90, 0.62)),
+                    ));
+                    titles.spawn((
+                        PreviewCardMeta,
+                        Pickable::IGNORE,
+                        Text::new(""),
+                        TextFont::from_font_size(12.0),
+                        TextColor(Color::srgb(0.72, 0.86, 0.98)),
+                    ));
+                });
+            });
+            card.spawn((
+                PreviewCardDesc,
+                Pickable::IGNORE,
+                Text::new(""),
+                TextFont::from_font_size(12.0),
+                TextColor(Color::srgb(0.84, 0.88, 0.94)),
+            ));
+            card.spawn((
+                PreviewDiffContainer,
+                Pickable::IGNORE,
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(2),
+                    ..default()
+                },
+            ));
+        });
 }
 
 fn diff_color(delta: f64, invert: bool) -> Color {
@@ -851,6 +909,10 @@ pub(super) fn update_bag_and_preview(
         ),
     >,
     diff_container_query: Query<(Entity, Option<&Children>), With<PreviewDiffContainer>>,
+    mut popover_visibility: Query<
+        &mut Visibility,
+        (With<PreviewPopoverUi>, Without<PreviewCardIcon>),
+    >,
     mut last_rendered_selection: Local<Option<usize>>,
     mut last_rendered_preview: Local<Option<(ItemId, bool)>>,
     mut last_registry_generation: Local<Option<u64>>,
@@ -858,6 +920,11 @@ pub(super) fn update_bag_and_preview(
     if !ui_state.open {
         *last_rendered_selection = None;
         *last_rendered_preview = None;
+        for mut vis in &mut popover_visibility {
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
+        }
         return;
     }
     let Ok(inventory) = players.single() else {
@@ -1001,41 +1068,27 @@ pub(super) fn update_bag_and_preview(
         }
     }
 
-    // Update Hover Preview & Attribute Diff Card ONLY when inspected item or inventory changes
-    let inspected = ui_state
-        .hovered_item
-        .clone()
-        .or_else(|| inventory.items.get(ui_state.selected_index).cloned());
-    let key = inspected
-        .as_ref()
-        .map(|id| (id.clone(), inventory.is_equipped(id, &registry)));
-    if !inventory.is_changed() && !registry_changed && *last_rendered_preview == key {
-        return;
-    }
-    *last_rendered_preview = key;
-
-    let Some(item) = inspected else {
-        for (_, mut vis) in &mut card_icon {
-            *vis = Visibility::Hidden;
-        }
-        for mut t in &mut card_title {
-            t.0 = "Bag is empty".to_string();
-        }
-        for mut t in &mut card_meta {
-            t.0 = String::new();
-        }
-        for mut t in &mut card_desc {
-            t.0 = "Open chests or complete quests in Hearthstead Crossing to collect gear.".to_string();
-        }
-        if let Ok((_, children)) = diff_container_query.single() {
-            if let Some(children) = children {
-                for child in children.iter() {
-                    commands.entity(child).despawn();
-                }
+    // Update Hover Preview Popover ONLY when the hovered item or inventory changes
+    let Some(item) = ui_state.hovered_item.clone() else {
+        *last_rendered_preview = None;
+        for mut vis in &mut popover_visibility {
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
             }
         }
         return;
     };
+    for mut vis in &mut popover_visibility {
+        if *vis != Visibility::Visible {
+            *vis = Visibility::Visible;
+        }
+    }
+
+    let key = Some((item.clone(), inventory.is_equipped(&item, &registry)));
+    if !inventory.is_changed() && !registry_changed && *last_rendered_preview == key {
+        return;
+    }
+    *last_rendered_preview = key;
 
     let cmp = inventory.compare_item(&item, &registry);
     for (mut img, mut vis) in &mut card_icon {
@@ -1125,11 +1178,54 @@ pub(super) fn update_bag_and_preview(
         commands.entity(container).with_children(|parent| {
             for (line, color) in stat_lines {
                 parent.spawn((
+                    Pickable::IGNORE,
                     Text::new(line),
                     TextFont::from_font_size(13.0),
                     TextColor(color),
                 ));
             }
         });
+    }
+}
+
+pub(super) fn update_preview_popover_position(
+    ui_state: Res<InventoryUiState>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut popover: Query<(&ComputedNode, &mut Node), With<PreviewPopoverUi>>,
+) {
+    if !ui_state.open || ui_state.hovered_item.is_none() {
+        return;
+    }
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let Some(cursor) = window.cursor_position() else {
+        return;
+    };
+    let Ok((computed, mut node)) = popover.single_mut() else {
+        return;
+    };
+
+    let size = computed.size() * computed.inverse_scale_factor();
+    let gap = 16.0;
+    let margin = 8.0;
+    let mut x = cursor.x + gap;
+    let mut y = cursor.y + gap;
+    if x + size.x > window.width() - margin {
+        x = cursor.x - size.x - gap;
+    }
+    if y + size.y > window.height() - margin {
+        y = cursor.y - size.y - gap;
+    }
+    let x = x.clamp(margin, (window.width() - size.x - margin).max(margin));
+    let y = y.clamp(margin, (window.height() - size.y - margin).max(margin));
+
+    let left = px(x);
+    let top = px(y);
+    if node.left != left {
+        node.left = left;
+    }
+    if node.top != top {
+        node.top = top;
     }
 }
