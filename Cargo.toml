@@ -7,6 +7,8 @@ edition = "2021"
 bevy = "0.20.1"
 # The tileset has more tiles than typical GPU texture-array layer limits.
 bevy_ecs_tilemap = { version = "0.20.0", features = ["atlas"] }
+ron = "0.12.3"
+serde = { version = "1.0", features = ["derive"] }
 
 # Enable only a small amount of optimization in debug mode
 [profile.dev]

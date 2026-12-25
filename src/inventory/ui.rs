@@ -33,7 +33,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
         TextColor(Color::srgb(0.92, 0.96, 1.0)),
         Node {
             position_type: PositionType::Absolute,
-            top: px(50),
+            top: px(58),
             left: px(12),
             padding: UiRect::all(px(8)),
             border: UiRect::all(px(1)),
@@ -65,6 +65,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
         TextLayout::justify(Justify::Center),
         BorderColor::all(Color::srgba(0.95, 0.78, 0.36, 0.7)),
         BackgroundColor(Color::srgba(0.07, 0.09, 0.15, 0.88)),
+        GlobalZIndex(5),
         Visibility::Hidden,
     ));
 
@@ -87,6 +88,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
             },
             BorderColor::all(Color::srgba(0.58, 0.82, 0.98, 0.7)),
             BackgroundColor(Color::srgba(0.06, 0.09, 0.15, 0.94)),
+            GlobalZIndex(10),
             Visibility::Hidden,
         ))
         .id();
@@ -225,6 +227,7 @@ pub(super) fn update_ui(
         ),
     >,
     item_list_query: Query<(Entity, Option<&Children>), With<ItemListContainer>>,
+    mut last_rendered_selection: Local<Option<usize>>,
 ) {
     let Ok((inventory, player_transform)) = players.single() else {
         return;
@@ -285,13 +288,15 @@ pub(super) fn update_ui(
     }
 
     if !ui_state.open {
+        *last_rendered_selection = None;
         return;
     }
 
     // Rebuild modal summary and list only when inventory or UI selection changed
-    if !inventory.is_changed() && !ui_state.is_changed() {
+    if !inventory.is_changed() && *last_rendered_selection == Some(ui_state.selected_index) {
         return;
     }
+    *last_rendered_selection = Some(ui_state.selected_index);
 
     let weapon_stats_line = match inventory.equipped_weapon {
         Some(sword) => {
@@ -347,7 +352,7 @@ pub(super) fn update_ui(
         return;
     };
     if let Some(children) = children {
-        for &child in children.iter() {
+        for child in children.iter() {
             commands.entity(child).despawn();
         }
     }

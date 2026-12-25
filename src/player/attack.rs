@@ -116,12 +116,16 @@ pub(crate) fn attack(
     let half_arc = stats.swing_arc * 0.5;
     let swing_start = Vec2::from_angle(facing_angle - half_arc);
     let position = origin + swing_start * 22.0;
-    let mut sprite = match (active_sword, assets.as_deref()) {
+    let sprite = match (active_sword, assets.as_deref()) {
         (Some(SwordVariant::Frostbrand), Some(assets)) => {
-            Sprite::from_image(assets.frostbrand.clone())
+            let mut sprite = Sprite::from_image(assets.frostbrand.clone());
+            sprite.custom_size = Some(Vec2::splat(stats.sprite_size));
+            sprite
         }
         (Some(SwordVariant::EmberClaymore), Some(assets)) => {
-            Sprite::from_image(assets.ember_claymore.clone())
+            let mut sprite = Sprite::from_image(assets.ember_claymore.clone());
+            sprite.custom_size = Some(Vec2::splat(stats.sprite_size));
+            sprite
         }
         (None, _) => Sprite::from_color(
             Color::srgba(0.84, 0.94, 1.0, 0.72),
@@ -132,7 +136,6 @@ pub(crate) fn attack(
             Vec2::new(stats.sprite_size, 8.0),
         ),
     };
-    sprite.custom_size = Some(Vec2::splat(stats.sprite_size));
     commands.spawn((
         sprite,
         Transform::from_xyz(position.x, position.y, 3.0).with_rotation(Quat::from_rotation_z(
@@ -195,7 +198,7 @@ mod tests {
         app.init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<Time>()
             .add_systems(Update, (attack, expire_effects).chain());
-        let mut player = Player::new(GameLevel::Test);
+        let mut player = Player::new(&GameLevel::Test);
         player.direction = Direction::Right;
         app.world_mut().spawn((player, Transform::default()));
         let target = app
@@ -263,9 +266,9 @@ mod tests {
         app.init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<Time>()
             .add_systems(Update, attack);
-        let mut player = Player::new(GameLevel::Test);
+        let mut player = Player::new(&GameLevel::Test);
         player.direction = Direction::Right;
-        let mut inv = Inventory::starter(GameLevel::Test);
+        let mut inv = Inventory::starter(&GameLevel::Test);
         inv.loot_items(&[
             ItemId::Weapon(SwordVariant::Frostbrand),
             ItemId::Weapon(SwordVariant::EmberClaymore),
@@ -299,7 +302,7 @@ mod tests {
             .cycle_weapon();
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
-            .clear();
+            .reset_all();
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::Space);
@@ -313,7 +316,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<ButtonInput<KeyCode>>()
             .add_systems(Update, attack);
-        let mut player = Player::new(GameLevel::Test);
+        let mut player = Player::new(&GameLevel::Test);
         player.direction = Direction::Left;
         app.world_mut().spawn((player, Transform::default()));
         let dummy = app

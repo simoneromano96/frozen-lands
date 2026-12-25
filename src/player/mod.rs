@@ -110,10 +110,10 @@ pub struct Player {
 }
 
 impl Player {
-    pub(crate) fn new(level: GameLevel) -> Self {
+    pub(crate) fn new(level: &GameLevel) -> Self {
         Self {
             health: match level {
-                GameLevel::World => Health::Finite(100.0),
+                GameLevel::Ron(_) => Health::Finite(100.0),
                 GameLevel::Test => Health::Infinite,
             },
             name: Name(String::from("Default name")),
@@ -164,7 +164,7 @@ impl Player {
 }
 
 #[derive(Component)]
-struct AnimationTimer(Timer);
+pub(crate) struct AnimationTimer(Timer);
 
 #[derive(Component, Clone, Copy, Debug)]
 pub struct ClothingLayerSprite(pub ClothingSlot);
@@ -326,8 +326,8 @@ fn setup(
     );
     let texture_atlas_handle = texture_atlases.add(texture_atlas);
 
-    let player = Player::new(*level);
-    let inventory = Inventory::starter(*level);
+    let player = Player::new(&level);
+    let inventory = Inventory::starter(&level);
 
     let player_entity = commands
         .spawn((
@@ -415,7 +415,7 @@ mod tests {
     use super::*;
 
     fn player() -> Player {
-        Player::new(GameLevel::World)
+        Player::new(&GameLevel::Ron("levels/intro.ron".into()))
     }
 
     #[test]
@@ -423,7 +423,11 @@ mod tests {
         use bevy::asset::{AssetApp, AssetPlugin};
 
         for (level, expected, label) in [
-            (GameLevel::World, Health::Finite(90.0), "Health: 90"),
+            (
+                GameLevel::Ron("levels/intro.ron".into()),
+                Health::Finite(90.0),
+                "Health: 90",
+            ),
             (GameLevel::Test, Health::Infinite, "Health: Infinite"),
         ] {
             let mut app = App::new();

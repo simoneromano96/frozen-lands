@@ -348,14 +348,14 @@ pub struct Inventory {
 
 impl Default for Inventory {
     fn default() -> Self {
-        Self::starter(GameLevel::World)
+        Self::starter(&GameLevel::Ron("levels/intro.ron".into()))
     }
 }
 
 impl Inventory {
-    pub fn starter(level: GameLevel) -> Self {
+    pub fn starter(level: &GameLevel) -> Self {
         match level {
-            GameLevel::World => {
+            GameLevel::Ron(_) => {
                 let mut inv = Self {
                     items: Vec::new(),
                     equipped_weapon: None,
@@ -685,14 +685,16 @@ impl Plugin for InventoryPlugin {
             .add_systems(Startup, (load_item_icons, ui::setup_ui).chain())
             .add_systems(
                 Update,
-                (
-                    interact_with_chests,
-                    inventory_input,
-                    tick_notification,
-                    ui::update_ui,
-                )
+                (interact_with_chests, inventory_input)
                     .chain()
-                    .after(crate::player::move_player),
+                    .after(crate::player::move_player)
+                    .before(crate::player::player_animations),
+            )
+            .add_systems(
+                Update,
+                (tick_notification, ui::update_ui)
+                    .chain()
+                    .after(inventory_input),
             );
     }
 }
@@ -703,7 +705,7 @@ mod tests {
 
     #[test]
     fn loot_deduplicates_and_auto_equips_only_empty_slots() {
-        let mut inv = Inventory::starter(GameLevel::Test);
+        let mut inv = Inventory::starter(&GameLevel::Test);
         assert_eq!(inv.equipped_weapon, None);
         assert_eq!(inv.equipped_clothing.tunic, Some(ClothingItem::LinenTunic));
         assert_eq!(inv.equipped_clothing.coat, None);
@@ -727,7 +729,7 @@ mod tests {
 
     #[test]
     fn toggle_equip_swaps_variants_and_unequips() {
-        let mut inv = Inventory::starter(GameLevel::Test);
+        let mut inv = Inventory::starter(&GameLevel::Test);
         inv.loot_items(&[
             ItemId::Clothing(ClothingItem::FrostfurParka),
             ItemId::Clothing(ClothingItem::CrimsonBearcloak),
@@ -748,7 +750,7 @@ mod tests {
 
     #[test]
     fn cycle_weapon_switches_between_owned_swords() {
-        let mut inv = Inventory::starter(GameLevel::Test);
+        let mut inv = Inventory::starter(&GameLevel::Test);
         assert_eq!(inv.cycle_weapon(), None);
 
         inv.loot_items(&[
@@ -762,7 +764,7 @@ mod tests {
 
     #[test]
     fn armor_and_warmth_sum_across_all_five_slots() {
-        let mut inv = Inventory::starter(GameLevel::World);
+        let mut inv = Inventory::starter(&GameLevel::Ron("levels/intro.ron".into()));
         assert_eq!(inv.total_armor(), 4.5);
         assert_eq!(inv.total_warmth(), 81);
 
@@ -792,8 +794,8 @@ mod tests {
         let player = app
             .world_mut()
             .spawn((
-                Player::new(GameLevel::Test),
-                Inventory::starter(GameLevel::Test),
+                Player::new(&GameLevel::Test),
+                Inventory::starter(&GameLevel::Test),
                 Transform::from_xyz(0.0, 0.0, 2.0),
             ))
             .id();
@@ -827,7 +829,7 @@ mod tests {
             .translation = Vec3::new(150.0, 0.0, 2.0);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
-            .clear();
+            .reset_all();
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyE);
@@ -855,12 +857,65 @@ mod tests {
 
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
-            .clear();
+            .reset_all();
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyE);
         app.update();
         assert_eq!(app.world().get::<Inventory>(player).unwrap().items.len(), item_count);
+    }
+
+    #[test]
+    fn notification_tick_does_not_rebuild_inventory_rows() {
+        use std::time::Duration;
+
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<InventoryUiState>()
+            .add_systems(Startup, ui::setup_ui)
+            .add_systems(Update, (tick_notification, ui::update_ui).chain());
+
+        app.world_mut().spawn((
+            Player::new(&GameLevel::Test),
+            Inventory::starter(&GameLevel::Test),
+            Transform::default(),
+        ));
+        {
+            let mut ui_state = app.world_mut().resource_mut::<InventoryUiState>();
+            ui_state.open = true;
+            ui_state.show_notification("Looted Weapons Chest");
+        }
+        app.update();
+
+        let initial_rows: Vec<Entity> = {
+            let world = app.world_mut();
+            let mut q = world.query_filtered::<&Children, With<ui::ItemListContainer>>();
+            q.single(world).unwrap().iter().collect()
+        };
+        assert_eq!(initial_rows.len(), 3);
+
+        // Advance notification timer while modal stays open — row entities must stay stable
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(500));
+        app.update();
+        let after_tick_rows: Vec<Entity> = {
+            let world = app.world_mut();
+            let mut q = world.query_filtered::<&Children, With<ui::ItemListContainer>>();
+            q.single(world).unwrap().iter().collect()
+        };
+        assert_eq!(after_tick_rows, initial_rows);
+
+        // Changing selection rebuilds rows with updated highlight
+        app.world_mut().resource_mut::<InventoryUiState>().selected_index = 1;
+        app.update();
+        let after_select_rows: Vec<Entity> = {
+            let world = app.world_mut();
+            let mut q = world.query_filtered::<&Children, With<ui::ItemListContainer>>();
+            q.single(world).unwrap().iter().collect()
+        };
+        assert_eq!(after_select_rows.len(), 3);
+        assert_ne!(after_select_rows, initial_rows);
     }
 
     #[test]
