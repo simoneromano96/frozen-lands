@@ -28,7 +28,7 @@
             x: 1044.5,
             y: 898.6,
             target_level: "levels/intro.ron",
-            target_spawn: (2867.2, 964.3),
+            target_spawn: (3686.4, 1208.6),
             auto_enter: false,
         ),
     ],

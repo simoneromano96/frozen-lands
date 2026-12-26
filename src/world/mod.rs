@@ -609,7 +609,7 @@ fn setup_loaded_world(
         && definition.title == "Hearthstead Crossing"
     {
         // Glowing facade windows of the new longhouse (world coords over the painted art)
-        for (wx, wy) in [(2368.0, 707.1), (2547.2, 745.7), (2764.8, 732.9)] {
+        for (wx, wy) in [(883.2, 282.9), (1070.1, 305.7), (1216.0, 265.7)] {
             commands.spawn((
                 Transform::from_xyz(wx, wy, 1.0),
                 WarmLightSource {
@@ -1126,7 +1126,7 @@ mod tests {
         let mut bg_q = world.query::<&PaintedSceneBackground>();
         assert_eq!(bg_q.iter(world).count(), 1);
         let walkability = world.resource::<LevelWalkability>().clone();
-        assert_eq!(walkability.world_bounds(), Vec2::new(5120.0, 2880.0));
+        assert_eq!(walkability.world_bounds(), Vec2::new(5120.0, 2304.0));
 
         // Player, wolves, NPCs, chests, and portal must all sit on walkable mask pixels
         let p_pos = world.get::<Transform>(player).unwrap().translation.truncate();
@@ -1149,8 +1149,8 @@ mod tests {
         let mut portals = world.query::<(&LevelPortal, &Transform)>();
         let portal_pos = portals.single(world).unwrap().1.translation.truncate();
         assert!(walkability.is_footprint_walkable(portal_pos), "portal blocked: {portal_pos}");
-        // River water mid-stream (generated-art coords 1300,350 on the trailhead canvas) must be blocked
-        let river_world = Vec2::new(768.0, 315.0);
+        // River water mid-stream (generated-art coords 1600,420 on the trailhead canvas) must be blocked
+        let river_world = Vec2::new(1536.0, 70.0);
         assert!(!walkability.is_world_walkable(river_world), "river should be blocked");
         assert_eq!(world.resource::<QuestJournal>().order.len(), 2);
 
