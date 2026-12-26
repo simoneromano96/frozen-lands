@@ -939,6 +939,13 @@ mod tests {
         for pair in layers.windows(2) {
             assert!(pair[0].1 < pair[1].1);
         }
+        let slot_order: Vec<ClothingSlot> = layers.iter().map(|(s, ..)| *s).collect();
+        assert_eq!(slot_order, ClothingSlot::ALL);
+
+        let z_for =
+            |target: ClothingSlot| layers.iter().find(|(s, _, _, _)| *s == target).unwrap().1;
+        assert!(z_for(ClothingSlot::Gloves) < z_for(ClothingSlot::OuterLayer));
+        assert!(z_for(ClothingSlot::OuterLayer) < z_for(ClothingSlot::Helmet));
 
         let vis_for =
             |target: ClothingSlot| layers.iter().find(|(s, _, _, _)| *s == target).unwrap().2;

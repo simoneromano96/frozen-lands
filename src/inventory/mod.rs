@@ -75,8 +75,8 @@ pub enum ClothingSlot {
     Shoes,
     BaseLayer,
     MidLayer,
-    OuterLayer,
     Gloves,
+    OuterLayer,
     Helmet,
 }
 
@@ -87,8 +87,8 @@ impl ClothingSlot {
         Self::Shoes,
         Self::BaseLayer,
         Self::MidLayer,
-        Self::OuterLayer,
         Self::Gloves,
+        Self::OuterLayer,
         Self::Helmet,
     ];
 
@@ -98,8 +98,8 @@ impl ClothingSlot {
             Self::Shoes => 0.02,
             Self::BaseLayer => 0.03,
             Self::MidLayer => 0.04,
-            Self::OuterLayer => 0.05,
-            Self::Gloves => 0.06,
+            Self::Gloves => 0.05,
+            Self::OuterLayer => 0.06,
             Self::Helmet => 0.07,
         }
     }
