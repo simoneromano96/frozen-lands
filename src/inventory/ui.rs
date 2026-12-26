@@ -6,7 +6,7 @@ use bevy::{
 };
 
 use crate::{
-    player::{HeroVisualAssets, Player},
+    player::{hidden_region_bits, HeroVisualAssets, Player},
     quest::NearbyPrompt,
 };
 
@@ -717,9 +717,11 @@ pub(super) fn update_paper_doll(
     }
 
     if let Some(visuals) = &hero_visuals {
+        let hidden_bits = hidden_region_bits(&inventory, &registry);
+        let base_handle = visuals.base_sheet_for(hidden_bits);
         for mut img in &mut preview_base {
             *img = ImageNode::from_atlas_image(
-                visuals.base_sheet.clone(),
+                base_handle.clone(),
                 TextureAtlas { layout: visuals.atlas_layout.clone(), index: 0 },
             );
         }

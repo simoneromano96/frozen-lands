@@ -284,6 +284,7 @@
                 armor: 0.5,
                 warmth: 14,
                 sheet: "player/clothing/gloves_fur.png",
+                hides: [Hands],
             )),
         ),
         (
@@ -297,6 +298,7 @@
                 armor: 2.0,
                 warmth: 5,
                 sheet: "player/clothing/gloves_iron.png",
+                hides: [Hands],
             )),
         ),
         (
@@ -323,6 +325,7 @@
                 armor: 1.5,
                 warmth: 22,
                 sheet: "player/clothing/head_hood.png",
+                hides: [Hair],
             )),
         ),
         (
@@ -336,6 +339,7 @@
                 armor: 3.0,
                 warmth: 10,
                 sheet: "player/clothing/head_helm.png",
+                hides: [Hair],
             )),
         ),
     ],

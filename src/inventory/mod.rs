@@ -1,7 +1,9 @@
 mod catalog;
 pub(crate) mod ui;
 
-pub use catalog::{ItemCatalog, ItemCatalogLoader, ItemDefinition, ItemId, ItemRegistry, ItemRole};
+pub use catalog::{
+    BodyRegion, ItemCatalog, ItemCatalogLoader, ItemDefinition, ItemId, ItemRegistry, ItemRole,
+};
 
 use std::collections::HashMap;
 
@@ -73,8 +75,8 @@ pub enum ClothingSlot {
     Shoes,
     BaseLayer,
     MidLayer,
-    OuterLayer,
     Gloves,
+    OuterLayer,
     Helmet,
 }
 
@@ -85,8 +87,8 @@ impl ClothingSlot {
         Self::Shoes,
         Self::BaseLayer,
         Self::MidLayer,
-        Self::OuterLayer,
         Self::Gloves,
+        Self::OuterLayer,
         Self::Helmet,
     ];
 
@@ -96,8 +98,8 @@ impl ClothingSlot {
             Self::Shoes => 0.02,
             Self::BaseLayer => 0.03,
             Self::MidLayer => 0.04,
-            Self::OuterLayer => 0.05,
-            Self::Gloves => 0.06,
+            Self::Gloves => 0.05,
+            Self::OuterLayer => 0.06,
             Self::Helmet => 0.07,
         }
     }
@@ -1070,6 +1072,8 @@ mod tests {
         assert_eq!(read_png_dims("tiles/frostland_exterior.png"), (1024, 1024));
         assert_eq!(read_png_dims("tiles/viking_interior.png"), (1024, 1024));
         assert_eq!(read_png_dims("player/spritesheet.png"), (4608, 2048));
+        assert_eq!(read_png_dims("player/body_regions/hair.png"), (4608, 2048));
+        assert_eq!(read_png_dims("player/body_regions/hands.png"), (4608, 2048));
         assert_eq!(read_png_dims("player/sword.png"), (512, 512));
         assert_eq!(read_png_dims("enemies/frost_wolf.png"), (1536, 2048));
 
